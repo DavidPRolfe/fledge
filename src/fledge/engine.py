@@ -254,7 +254,7 @@ def dump_args(
     return dumped
 
 
-def _check_signature(fn: Callable[..., object]) -> None:
+def check_signature(fn: Callable[..., object]) -> None:
     signature = inspect.signature(fn, eval_str=True)
     context, *parameters = signature.parameters.values()
     del context
@@ -278,7 +278,7 @@ class Step[**P, R]:
 
     def __post_init__(self) -> None:
         ref(self.fn)
-        _check_signature(self.fn)
+        check_signature(self.fn)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
         return self.call_as(self.fn.__name__, self.sandbox, *args, **kwargs)

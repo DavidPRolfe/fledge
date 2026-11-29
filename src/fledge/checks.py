@@ -226,6 +226,7 @@ def wait[**P](
 
     def decorate(decorated: WaitFunction[P]) -> Callable[P, Check]:
         engine.ref(decorated)
+        engine.check_signature(decorated)
 
         def build(*args: P.args, **kwargs: P.kwargs) -> Check:
             return _WaitCheck(decorated, args, kwargs, poll_interval)
