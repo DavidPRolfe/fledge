@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 
 
 def migrate(database_url: str) -> None:
-    """Apply the SQL files in fledge/migrations that have not been applied yet."""
+    """Apply the SQL files in fledge/control/migrations that have not been applied yet."""
     migrations = sorted(
         (
             entry
