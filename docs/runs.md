@@ -1,0 +1,69 @@
+---
+title: Runs
+nav_order: 4
+---
+
+# Runs
+
+A run is one execution of a workflow for one ticket. The web view at
+<http://localhost:8000> lists runs and shows each one in detail.
+
+## Launch a run
+
+Label an issue and the trigger picks it up on its next poll, every 30 seconds
+by default. Each issue gets one run per workflow.
+
+To launch a run yourself, for any issue with or without the label, use the
+launch box in the web view or the CLI:
+
+```bash
+uv run fledge submit --workflow tickets 12 14 15
+```
+
+Use this to run an issue again.
+
+## Follow a run
+
+The run page shows:
+
+- Every call the workflow has made, with its status and result.
+- A live event log of what the agent is doing.
+- Guidance you have sent and whether it has been delivered.
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | Created and about to start. |
+| `running` | Working, or waiting on CI or a person. |
+| `succeeded` | The workflow finished. |
+| `failed` | The workflow raised an error, shown on the run page. |
+| `cancelled` | You cancelled it, or closed the pull request without merging. |
+
+## Steer an agent
+
+Send guidance when you want to redirect an agent:
+
+- Type into the guidance box on the run page.
+- Comment on the issue.
+
+The agent receives guidance when its current turn ends, and continues in the
+same session. If the run is waiting on CI or review, the guidance is handed to
+the workflow as feedback on its next poll.
+
+Once the pull request is open, review it on GitHub. Reviews, review comments
+and conversation comments all reach the agent as feedback while the run is in
+`merged(pr)`.
+
+Comments made by the account that owns `GITHUB_TOKEN` are skipped on the pull
+request, so that the agent does not react to its own comments. If the token is
+yours, steer through the issue or the guidance box.
+
+## Cancel a run
+
+Use the cancel button on the run page. Fledge stops the running container and
+removes the run's workspace. The branch and pull request stay as they are.
+
+## Run more at once
+
+`FLEDGE_MAX_CONCURRENT_STEPS` sets how many containers run at the same time
+across all runs. The default is 1. Runs waiting on CI or review do not count,
+so raise it when you want several agents working in parallel.

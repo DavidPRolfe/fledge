@@ -4,8 +4,8 @@ An open source, modular software factory. It picks up engineering work such as
 tickets, runs coding agents on it in containers, and takes the result through
 a pull request to merge, with people able to watch and steer.
 
-Status: early MVP. It runs locally on Docker. The design, including what is
-deliberately left out, is in [doc/architecture.md](doc/architecture.md).
+Status: early MVP. It runs locally on Docker. The documentation is in
+[docs/](docs/index.md).
 
 ## How it works
 
@@ -163,8 +163,7 @@ So:
   built-in types, dataclasses and Pydantic models.
 
 Custom steps, checks, harnesses and triggers live in the workflows directory
-too; their interfaces are in section 3 of the
-[architecture doc](doc/architecture.md). Editing workflows needs a restart,
+too; see [Extending](docs/extending.md). Editing workflows needs a restart,
 not an image rebuild. Extra libraries or CLIs go in an image built `FROM` the
 fledge image, set as `FLEDGE_IMAGE`.
 

@@ -1,0 +1,216 @@
+---
+title: Workflows
+nav_order: 3
+---
+
+# Workflows
+
+A workflow is a Python function in the `workflows/` directory. It runs once
+per work item and calls steps, agents and checks.
+
+```python
+# workflows/tickets.py
+from fledge import Agent, Run, until, workflow
+from fledge.git import clone_repo
+from fledge.github import (
+    GitHubIssues,
+    checks_green,
+    mark_ready,
+    merged,
+    open_pull_request,
+    push,
+)
+from fledge.harnesses import ClaudeCode
+
+IMPLEMENT = """\
+Resolve this ticket: {work.title}
+{work.url}
+
+{work.body}
+
+Commit your work on the current branch. Do not push.
+"""
+
+implementer = Agent("implementer", ClaudeCode())
+
+
+@workflow(trigger=GitHubIssues(repo="owner/name", label="fledge"))
+def tickets(run: Run) -> None:
+    repo = clone_repo(run.work.repo_url)
+    implementer.prompt(IMPLEMENT.format(work=run.work), repo)
+
+    pr = open_pull_request(implementer, repo, draft=True)
+    for feedback in until(checks_green(pr), max_rounds=5):
+        implementer.prompt(feedback, repo)
+        push(implementer, pr)
+    mark_ready(pr)
+
+    for feedback in until(merged(pr), max_rounds=20):
+        implementer.prompt(feedback, repo)
+        push(implementer, pr)
+```
+
+The function's name is the workflow's name. `run.work` is the ticket:
+`external_id`, `title`, `body`, `url` and `repo_url`.
+
+After editing a workflow, restart fledge (`docker compose restart fledge`).
+Runs already in progress finish on the code they started with.
+
+## Agents
+
+An agent is a name, a harness and an optional sandbox:
+
+```python
+implementer = Agent("implementer", ClaudeCode(model="claude-sonnet-5-5"))
+reviewer = Agent("reviewer", Codex())
+```
+
+`agent.prompt(prompt, repo)` runs the agent in the repository until it stops,
+and returns its final message. An agent keeps one session for the whole run,
+so each prompt continues where the last one left off. Give each agent in a
+workflow its own name.
+
+To use Codex, add `CODEX_API_KEY` to `.env` and to
+[`FLEDGE_STEP_SECRETS`](reference.md#settings).
+
+### Structured answers
+
+Pass `returns=` with a dataclass or Pydantic model to get a typed value back
+and branch on it:
+
+```python
+@dataclass(frozen=True)
+class Triage:
+    actionable: bool
+    reason: str
+
+
+triage = implementer.prompt(TRIAGE.format(work=run.work), repo, returns=Triage)
+if not triage.actionable:
+    return
+```
+
+## Gates
+
+`until(check, max_rounds=n)` evaluates a check and yields its feedback until
+it passes. The loop body decides what to do with the feedback, which is
+usually to hand it to an agent:
+
+```python
+for feedback in until(checks_green(pr), max_rounds=5):
+    implementer.prompt(feedback, repo)
+    push(implementer, pr)
+```
+
+If the check still has feedback after `max_rounds` rounds, `until` raises
+`RoundsExhausted` and the run fails. Catch it to carry on instead:
+
+```python
+try:
+    for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
+        implementer.prompt(feedback, repo)
+except RoundsExhausted:
+    pass  # open the pull request and let a person decide
+```
+
+### Built-in checks
+
+| Check | Passes when | Feedback |
+| --- | --- | --- |
+| `agent.approves(prompt, repo)` | The agent approves. | The agent's comments. |
+| `command(argv, repo)` | The command exits 0 in the repository. | The end of its output. |
+| `checks_green(pr)` | CI on the pull request's head commit is green. | Failing checks, with the end of the job log for GitHub Actions. |
+| `merged(pr)` | The pull request is merged. | New reviews and comments, and failing checks. |
+
+`command` is in `fledge.checks`; `checks_green` and `merged` are in
+`fledge.github`. Closing the pull request without merging cancels a run
+waiting on either of them.
+
+A test gate and an agent review before the pull request is opened:
+
+```python
+for feedback in until(command(["uv", "run", "pytest"], repo), max_rounds=3):
+    implementer.prompt(feedback, repo)
+
+for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
+    implementer.prompt(feedback, repo)
+```
+
+## Pull requests
+
+| Call | What it does |
+| --- | --- |
+| `clone_repo(url)` | Clones the repository and creates the run's branch, `fledge/<run id prefix>`. Returns a `Repo`. |
+| `open_pull_request(agent, repo, draft=False)` | Has the agent commit, push and open a pull request. Returns a `PullRequest`. |
+| `push(agent, pr)` | Has the agent merge in anything new on the remote branch, commit and push. |
+| `mark_ready(pr)` | Takes a draft pull request out of draft. |
+
+The agent does the git work, so it writes the commit messages and the pull
+request description and resolves conflicts with commits other people push to
+the branch. Fledge then verifies the result: a clean working tree, the branch
+on `origin` at the local `HEAD`, and one open pull request.
+
+## Sandboxes
+
+A sandbox adds services and environment variables to a container. Give one to
+an agent, a step or a check:
+
+```python
+from fledge import Sandbox, Service
+
+dev = Sandbox(
+    services=[
+        Service(
+            name="postgres",
+            image="postgres:17",
+            env={"POSTGRES_PASSWORD": "fledge"},
+            ready_port=5432,
+        )
+    ],
+    env={"DATABASE_URL": "postgresql://postgres:fledge@postgres/postgres"},
+)
+
+implementer = Agent("implementer", ClaudeCode(), sandbox=dev)
+
+tests = command.within(dev)(["uv", "run", "pytest"], repo)
+```
+
+Services start fresh for each call and are reached by `name` as the hostname.
+With `ready_port` set, the call waits for the port to accept connections
+before it starts.
+
+## Organising workflow code
+
+The directory is a Python package. Put prompts, agents and helpers in their
+own modules and use relative imports:
+
+```python
+from .prompts import IMPLEMENT, REVIEW
+```
+
+A plain function that calls steps and gates is a reusable piece of workflow:
+
+```python
+def agent_review(repo: Repo) -> None:
+    for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
+        implementer.prompt(feedback, repo)
+```
+
+## How a workflow runs
+
+Fledge runs a workflow by replay. Each time a run can advance, it calls the
+function again from the top. Calls that already finished return their recorded
+result immediately, and the run pauses at the first call that has not. This is
+what lets a run wait days for a review without holding a process or a
+container, and resume after a restart.
+
+Replay shapes how you write the function body:
+
+- **Keep it deterministic.** Do I/O, clock reads and randomness inside steps
+  and checks. Branching on their results is fine, since results are replayed.
+- **Use `except Exception`, not a bare `except:`.** Fledge pauses a run by
+  raising a `BaseException` through the function.
+- **Define steps, checks and harnesses at module level**, so containers can
+  import them.
+- **Annotate step arguments and results**, using built-in types, dataclasses
+  or Pydantic models. They are stored as JSON.
