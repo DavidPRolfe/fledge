@@ -117,6 +117,14 @@ def test_fetch_rejects_pull_request() -> None:
         make_trigger(handler).fetch("7")
 
 
+def test_fetch_missing_issue_is_value_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    with pytest.raises(ValueError, match="not found"):
+        make_trigger(handler).fetch("7")
+
+
 @pytest.mark.parametrize("ref", ["abc", "#7", "-1", ""])
 def test_fetch_rejects_non_number_without_request(ref: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:

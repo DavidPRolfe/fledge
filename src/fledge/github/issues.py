@@ -121,13 +121,15 @@ class GitHubIssuesTrigger:
     def fetch(self, ref: str) -> WorkItem:
         """The issue numbered `ref`, whatever its state or labels.
 
-        Raises ValueError if `ref` is not a plain issue number or names a pull
-        request, and httpx.HTTPStatusError if GitHub has no such issue.
+        Raises ValueError if `ref` is not a plain issue number, names a pull
+        request, or GitHub has no such issue.
         """
         if not (ref.isascii() and ref.isdigit()):
             raise ValueError(f"GitHub issue ref must be an issue number, got {ref!r}")
         with self._client() as client:
             response = client.get(f"/repos/{self._repo}/issues/{int(ref)}")
+        if response.status_code == httpx.codes.NOT_FOUND:
+            raise ValueError(f"issue {ref} not found in {self._repo}")
         response.raise_for_status()
         issue = _Issue.model_validate_json(response.content)
         if issue.pull_request is not None:
