@@ -1,36 +1,16 @@
 # fledge
 
 An open source, modular software factory. It picks up engineering work such as
-tickets, runs coding agents on it in containers, and takes the result through
-a pull request to merge, with people able to watch and steer.
+GitHub issues, runs coding agents on it in containers, and takes the result
+through a pull request to merge, with people able to watch and steer. The
+process is a Python function you can read and change.
 
-Status: early MVP. It runs locally on Docker. The documentation is in
-[docs/](docs/index.md).
+## Getting started
 
-## How it works
+You need Docker with Compose, [uv](https://docs.astral.sh/uv/), a GitHub token
+for the repository the agents will work on, and an Anthropic API key.
 
-- A **workflow** is a Python function in your `workflows/` directory, with a
-  **trigger** that polls for work. The built-in trigger watches GitHub issues
-  that carry a label.
-- Each ticket becomes a **run**. The workflow calls **steps**, which run in
-  their own containers, and **agents**: a coding agent CLI (Claude Code or
-  Codex) with a session that lasts the whole run.
-- `until(check)` loops until a check passes (an agent approves, CI is green,
-  the pull request is merged), handing the check's feedback to an agent each
-  round.
-- A web view shows runs, and lets you launch them, send guidance to the
-  agents, and cancel.
-
-## Running it locally
-
-You need Docker with Compose, and a GitHub token for the target repository
-that can read issues, push branches, open and update pull requests, and read
-checks. For a fine-grained token: Contents read/write, Issues read, Pull
-requests read/write, Checks read, Commit statuses read, Actions read.
-
-1. Write a workflow. This one has a Claude Code agent implement each issue
-   labelled `fledge`, open a draft pull request, and fix CI failures and
-   review comments until it is merged:
+1. Generate a workflow for your repository:
 
    ```bash
    uv run fledge init --repo owner/name
@@ -43,129 +23,28 @@ requests read/write, Checks read, Commit statuses read, Actions read.
    ANTHROPIC_API_KEY=...
    ```
 
-   To use a Claude Pro or Max subscription instead, set
-   `CLAUDE_CODE_OAUTH_TOKEN` to the output of `claude setup-token` and leave
-   out `ANTHROPIC_API_KEY`. For Codex, add `CODEX_API_KEY` and append it to
-   `FLEDGE_STEP_SECRETS` (default
-   `GITHUB_TOKEN,ANTHROPIC_API_KEY,CLAUDE_CODE_OAUTH_TOKEN`), the list of
-   variables passed to step containers. Agent credentials must be environment
-   variables; a login in `~/.claude` or `~/.codex` is not seen.
-
-3. Start it, then open http://localhost:8000:
+3. Start fledge, then open http://localhost:8000:
 
    ```bash
    docker compose up --build
    ```
 
-   If your Docker socket is not at `/var/run/docker.sock`, set
-   `DOCKER_SOCKET` to its path.
+4. Add the `fledge` label to an issue. A run appears in the web view and ends
+   with a pull request for you to review and merge.
 
-## Using it
+[Get started](https://davidprolfe.github.io/fledge/) walks through this in
+full, including token permissions and using a Claude subscription.
 
-- **Launch:** label an issue, or name issues yourself (also possible from the
-  web view):
+## Documentation
 
-  ```bash
-  uv run fledge submit --workflow tickets 12 14 15
-  ```
+Documentation is at <https://davidprolfe.github.io/fledge/>:
 
-- **Steer:** type into the guidance box on the run page, or comment on the
-  issue. Agents receive guidance when their current turn ends. Pull request
-  review comments from the `GITHUB_TOKEN` account are ignored, so if the token
-  is your own, steer through the issue or the guidance box.
-- **Cancel:** the cancel button on the run page. There is no retry; launch the
-  ticket again.
-
-## Writing workflows
-
-A reviewer agent on Codex must approve the change before the pull request is
-opened and after each round of human review; both agents run next to a
-Postgres service.
-
-```python
-# workflows/reviewed.py
-from fledge import Agent, Repo, Run, Sandbox, Service, until, workflow
-from fledge.builtin.github import (
-    checks_green,
-    mark_ready,
-    merged,
-    open_pull_request,
-    push,
-)
-from fledge.builtin.harnesses import ClaudeCode, Codex
-from fledge.builtin.triggers import GitHubIssues
-from fledge.git import clone_repo
-
-IMPLEMENT = """\
-Resolve this ticket: {work.title}
-{work.url}
-
-{work.body}
-
-Commit your work on the current branch. Do not push.
-"""
-
-REVIEW = """\
-Review the uncommitted and committed changes on the current branch against
-its base. Approve only if they resolve the ticket and the tests pass.
-"""
-
-dev = Sandbox(
-    services=[
-        Service(
-            name="postgres",
-            image="postgres:17",
-            env={"POSTGRES_PASSWORD": "fledge"},
-            ready_port=5432,
-        )
-    ],
-    env={"DATABASE_URL": "postgresql://postgres:fledge@postgres/postgres"},
-)
-
-implementer = Agent("implementer", ClaudeCode(), sandbox=dev)
-reviewer = Agent("reviewer", Codex(), sandbox=dev)
-
-
-def agent_review(repo: Repo) -> None:
-    for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
-        implementer.prompt(feedback, repo)
-
-
-@workflow(trigger=GitHubIssues(repo="owner/name", label="fledge"))
-def reviewed(run: Run) -> None:
-    repo = clone_repo(run.work.repo_url)
-    implementer.prompt(IMPLEMENT.format(work=run.work), repo)
-    agent_review(repo)
-
-    pr = open_pull_request(implementer, repo, draft=True)
-    for feedback in until(checks_green(pr), max_rounds=5):
-        implementer.prompt(feedback, repo)
-        push(implementer, pr)
-    mark_ready(pr)
-
-    for feedback in until(merged(pr), max_rounds=20):
-        implementer.prompt(feedback, repo)
-        agent_review(repo)
-        push(implementer, pr)
-```
-
-Fledge runs a workflow by calling the function again from the top each time
-the run can advance, replaying the recorded result of every call already made.
-So:
-
-- **The body must be deterministic.** No I/O, clock or randomness outside
-  steps and checks.
-- **Don't catch `BaseException` or use a bare `except:`.** It would swallow
-  the suspension Fledge raises. `except Exception` is fine.
-- **Steps, checks and harnesses are defined at module level**, so step
-  containers can import them. Agents in one run need distinct names.
-- **Step arguments and results are JSON-serialisable and annotated**:
-  built-in types, dataclasses and Pydantic models.
-
-Custom steps, checks, harnesses and triggers live in the workflows directory
-too; see [Extending](docs/extending.md). Editing workflows needs a restart,
-not an image rebuild. Extra libraries or CLIs go in an image built `FROM` the
-fledge image, set as `FLEDGE_IMAGE`.
+- [Get started](https://davidprolfe.github.io/fledge/): take one issue to a pull request.
+- [What's fledge?](https://davidprolfe.github.io/fledge/what-is-fledge): the pieces and what you can change.
+- [Workflows](https://davidprolfe.github.io/fledge/workflows): agents, gates, pull requests and sandboxes.
+- [Runs](https://davidprolfe.github.io/fledge/runs): launching, following, steering and cancelling.
+- [Extending](https://davidprolfe.github.io/fledge/extending): custom steps, checks, harnesses and triggers.
+- [Reference](https://davidprolfe.github.io/fledge/reference): settings, credentials, CLI and HTTP API.
 
 ## Development
 
@@ -214,3 +93,7 @@ your checkout's `src/`. Podman users can swap `docker` for `podman`.
 
 After a code change, restart `fledge serve`. Rebuild the image only when
 `pyproject.toml`, `uv.lock` or the `Dockerfile` change.
+
+## License
+
+[MIT](LICENSE)
