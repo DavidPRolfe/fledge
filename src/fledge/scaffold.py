@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from fledge.github import GitHubIssues
+from fledge.builtin.triggers import GitHubIssues
 
 # Braces the written file's own IMPLEMENT template needs are doubled here.
 _GITHUB_WORKFLOW = '''\
@@ -18,16 +18,16 @@ pauses a run by raising one.
 """
 
 from fledge import Agent, Run, until, workflow
-from fledge.git import clone_repo
-from fledge.github import (
-    GitHubIssues,
+from fledge.builtin.github import (
     checks_green,
     mark_ready,
     merged,
     open_pull_request,
     push,
 )
-from fledge.harnesses import ClaudeCode
+from fledge.builtin.harnesses import ClaudeCode
+from fledge.builtin.triggers import GitHubIssues
+from fledge.git import clone_repo
 
 IMPLEMENT = """\\
 Resolve this ticket by changing the repository in the current working directory.

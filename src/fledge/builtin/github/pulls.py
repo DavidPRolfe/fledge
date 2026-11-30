@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from fledge import engine
 from fledge.agents import Agent
+from fledge.builtin.github import api
 from fledge.checks import (
     Feedback,
     FeedbackItem,
@@ -29,7 +30,6 @@ from fledge.checks import (
 from fledge.core import Repo, StepContext
 from fledge.engine import step
 from fledge.git import git
-from fledge.github import api
 
 logger = logging.getLogger(__name__)
 

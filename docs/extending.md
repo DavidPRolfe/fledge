@@ -126,7 +126,7 @@ other than Claude Code or Codex.
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fledge.harnesses.base import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, run_cli
 
 
 @dataclass(frozen=True)
@@ -194,7 +194,9 @@ class TrackerTrigger:
 
     def fetch(self, ref: str) -> WorkItem: ...
 
-    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]: ...
+    def poll_guidance(
+        self, item_external_id: str, since: datetime
+    ) -> list[Comment]: ...
 
 
 @dataclass(frozen=True)

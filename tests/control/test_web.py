@@ -276,7 +276,12 @@ async def test_a_wait_has_no_token_to_authenticate_with(
 ) -> None:
     run = await make_run(store)
     wait = await store.create_call(
-        run.id, 0, "wait", "merged", function="fledge.github.pulls:merged", args={}
+        run.id,
+        0,
+        "wait",
+        "merged",
+        function="fledge.builtin.github.pulls:merged",
+        args={},
     )
     assert wait.token_hash is None
 

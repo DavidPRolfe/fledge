@@ -85,16 +85,16 @@ Postgres service.
 ```python
 # workflows/reviewed.py
 from fledge import Agent, Repo, Run, Sandbox, Service, until, workflow
-from fledge.git import clone_repo
-from fledge.github import (
-    GitHubIssues,
+from fledge.builtin.github import (
     checks_green,
     mark_ready,
     merged,
     open_pull_request,
     push,
 )
-from fledge.harnesses import ClaudeCode, Codex
+from fledge.builtin.harnesses import ClaudeCode, Codex
+from fledge.builtin.triggers import GitHubIssues
+from fledge.git import clone_repo
 
 IMPLEMENT = """\
 Resolve this ticket: {work.title}
