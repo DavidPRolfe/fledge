@@ -188,9 +188,12 @@ def _github_repo(repo_url: str) -> tuple[str, str]:
     return match["owner"], match["repo"]
 
 
-def _open_prompt(repo: Repo, ticket_url: str, *, draft: bool) -> str:
+def _open_prompt(repo: Repo, ticket_url: str | None, *, draft: bool) -> str:
     kind = "draft pull request" if draft else "pull request"
     flag = " --draft" if draft else ""
+    reference = (
+        "" if ticket_url is None else f" Reference the ticket it resolves: {ticket_url}"
+    )
     return f"""\
 Publish your work as a {kind}:
 
@@ -198,8 +201,7 @@ Publish your work as a {kind}:
 2. Push {repo.branch} to origin.
 3. Open a {kind} from {repo.branch} into {repo.base} with
    `gh pr create --head {repo.branch} --base {repo.base}{flag}`. Give it a
-   title and a description of the change, and reference the ticket it
-   resolves: {ticket_url}
+   title and a description of the change.{reference}
 
 git and gh are already authenticated. Afterwards Fledge checks that the working
 tree is clean, that {repo.branch} on origin is your local HEAD, and that the

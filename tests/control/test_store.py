@@ -1,5 +1,6 @@
 import hashlib
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from uuid import uuid4
 
 import anyio
@@ -16,6 +17,7 @@ from fledge.control.store import (
 )
 from fledge.core import WorkItem
 from fledge.engine import CallKind
+from fledge.triggers import Source
 
 pytestmark = pytest.mark.anyio
 
@@ -33,6 +35,7 @@ def work_item(external_id: str = "42") -> WorkItem:
 SNAPSHOT_FILES = {"ticket.py": "# workflow source", "prompts/implement.md": "Fix"}
 TICKET_TO_PR = WorkflowRef(name="ticket_to_pr", snapshot_hash="snapshot-under-test")
 OTHER = WorkflowRef(name="other", snapshot_hash="snapshot-under-test")
+ISSUES = Source(kind="test.issue", label="Test issue")
 
 
 @pytest.fixture
@@ -43,7 +46,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 
 async def make_run(store: Store, external_id: str = "42") -> RunRow:
-    run = await store.create_run(TICKET_TO_PR, work_item(external_id))
+    run = await store.create_run(TICKET_TO_PR, ISSUES, work_item(external_id))
     assert run is not None
     return run
 
@@ -65,22 +68,35 @@ async def test_run_records_its_workflow_and_snapshot(store: Store) -> None:
     assert run.snapshot_hash == TICKET_TO_PR.snapshot_hash
 
 
+async def test_run_records_its_source_and_optional_ref_and_url(store: Store) -> None:
+    item = replace(work_item(), ref="acme/api#42")
+    bare_item = replace(work_item("43"), url=None, ref=None)
+    linked = await store.create_run(TICKET_TO_PR, ISSUES, item)
+    bare = await store.create_run(TICKET_TO_PR, ISSUES, bare_item)
+
+    assert linked is not None
+    assert bare is not None
+    assert (linked.source_kind, linked.source_label) == ("test.issue", "Test issue")
+    assert linked.work == item
+    assert bare.work == bare_item
+
+
 async def test_polled_run_is_created_once_per_item(store: Store) -> None:
-    first = await store.create_run(TICKET_TO_PR, work_item("1"))
+    first = await store.create_run(TICKET_TO_PR, ISSUES, work_item("1"))
     assert first is not None
     assert first.status == "pending"
     assert first.work == work_item("1")
     assert await store.get_run(first.id) == first
 
-    assert await store.create_run(TICKET_TO_PR, work_item("1")) is None
-    assert await store.create_run(OTHER, work_item("1"))
+    assert await store.create_run(TICKET_TO_PR, ISSUES, work_item("1")) is None
+    assert await store.create_run(OTHER, ISSUES, work_item("1"))
 
 
 async def test_concurrent_polls_create_one_run(store: Store) -> None:
     created: list[RunRow | None] = []
 
     async def poll() -> None:
-        created.append(await store.create_run(TICKET_TO_PR, work_item("7")))
+        created.append(await store.create_run(TICKET_TO_PR, ISSUES, work_item("7")))
 
     async with anyio.create_task_group() as tg:
         for _ in range(8):

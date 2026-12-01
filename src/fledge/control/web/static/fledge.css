@@ -161,3 +161,11 @@ button.danger { background: var(--tint-red); }
 @media (max-width: 720px) {
   :root { --gutter: 16px; }
 }
+
+/* Where a run's work came from: the trigger's label, then the item's ref. */
+.source { display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; font: 12.5px var(--mono); text-decoration: none; }
+.source-kind { color: var(--muted); white-space: nowrap; }
+.source-ref { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.source:hover .source-ref { text-decoration: underline; }
+.run-title { display: block; font-weight: 700; text-decoration: none; margin-bottom: 2px; }
+.run-source { margin: -4px 0 16px; }

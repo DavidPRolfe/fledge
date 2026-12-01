@@ -10,10 +10,13 @@ from uuid import UUID
 @dataclass(frozen=True)
 class WorkItem:
     external_id: str
+    """Identifies the item to its trigger; never shown to people."""
     title: str
     body: str
-    url: str
+    url: str | None
     repo_url: str
+    ref: str | None = None
+    """The short handle people use for the item, such as "acme/api#142"."""
 
 
 @dataclass(frozen=True)

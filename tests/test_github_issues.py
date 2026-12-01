@@ -81,6 +81,7 @@ def test_poll_filters_by_label_excludes_prs_and_follows_pages() -> None:
             body="text",
             url="https://github.com/acme/widgets/issues/1",
             repo_url="https://github.com/acme/widgets.git",
+            ref="acme/widgets#1",
         ),
         WorkItem(
             external_id="3",
@@ -88,6 +89,7 @@ def test_poll_filters_by_label_excludes_prs_and_follows_pages() -> None:
             body="",
             url="https://github.com/acme/widgets/issues/3",
             repo_url="https://github.com/acme/widgets.git",
+            ref="acme/widgets#3",
         ),
     ]
     first = requests[0]

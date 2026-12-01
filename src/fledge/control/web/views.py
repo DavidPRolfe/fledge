@@ -156,10 +156,26 @@ def _result_text(result: JsonValue) -> str:
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
+def _is_web_url(value: str) -> bool:
+    return value.lower().startswith(("http://", "https://"))
+
+
 def _link_or_text(value: JsonValue) -> Node:
-    if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
+    if isinstance(value, str) and _is_web_url(value):
         return a(href=value)[value]
     return _result_text(value)
+
+
+def _source(run: RunOut) -> Element:
+    """Where the run's work came from: the trigger's label, the item's ref and a link."""
+    parts = [span(".source-kind")[run.source_label]]
+    if run.ref is not None:
+        parts.append(span(".source-ref", title=run.ref)[run.ref])
+    # Triggers are operator code, so a URL with another scheme is shown as
+    # nothing rather than trusted as a link.
+    if run.url is not None and _is_web_url(run.url):
+        return a(".source", href=run.url)[parts]
+    return span(".source")[parts]
 
 
 def _full_time(value: datetime) -> str:
@@ -216,10 +232,9 @@ def _page(page_title: str, content: Node) -> Element:
 def index_page(runs: Sequence[RunOut]) -> Element:
     rows = [
         tr[
-            td[a(href=f"/runs/{run.id}")[run.title]],
+            td[a(".run-title", href=f"/runs/{run.id}")[run.title], _source(run)],
             td[_pill(run.status)],
             td(".mono")[run.workflow],
-            td(".mono")[run.external_id],
             td(".mono")[_time(run.created_at)],
             td(".mono")[_duration(run.started_at, run.finished_at)],
         ]
@@ -233,15 +248,14 @@ def index_page(runs: Sequence[RunOut]) -> Element:
                 table[
                     thead[
                         tr[
-                            th["Title"],
+                            th["Run"],
                             th["Status"],
                             th["Workflow"],
-                            th["Ref"],
                             th["Created"],
                             th["Duration"],
                         ]
                     ],
-                    tbody[rows or tr[td(".muted", colspan="6")["No runs yet."]]],
+                    tbody[rows or tr[td(".muted", colspan="5")["No runs yet."]]],
                 ],
             ],
         ],
@@ -280,7 +294,6 @@ def _run_status(run: RunOut, view: _View) -> Element:
         trigger = f"every {_POLL_SECONDS}s, {trigger}"
     facts: dict[str, Node] = {
         "workflow": run.workflow,
-        "ref": run.external_id,
         "created": _time(run.created_at),
         "started": _time(run.started_at),
         "finished": _time(run.finished_at),
@@ -306,7 +319,6 @@ def _run_status(run: RunOut, view: _View) -> Element:
                 ],
             ],
             (div[dt[label], dd(".mono")[value]] for label, value in facts.items()),
-            div[dt["ticket"], dd[_link_or_text(run.url)]],
             div[
                 button(
                     class_="danger",
@@ -527,6 +539,7 @@ def run_page(
         f"{run.title} - fledge",
         [
             h1[run.title],
+            p(".run-source")[_source(run)],
             _run_status(run, view),
             p("#cancel-message.error"),
             div(".run-grid")[

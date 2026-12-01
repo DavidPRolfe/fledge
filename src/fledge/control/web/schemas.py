@@ -26,8 +26,11 @@ class RunOut(BaseModel):
     workflow: str
     title: str
     body: str
-    url: str
+    url: str | None
     repo_url: str
+    ref: str | None
+    source_kind: str
+    source_label: str
     status: RunStatus
     cancel_requested: bool
     error: str | None

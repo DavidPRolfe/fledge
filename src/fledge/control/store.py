@@ -16,6 +16,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from fledge.core import WorkItem
 from fledge.engine import CallKind
+from fledge.triggers import Source
 
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
 TerminalRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -40,8 +41,11 @@ class RunRow:
     workflow: str
     title: str
     body: str
-    url: str
+    url: str | None
     repo_url: str
+    ref: str | None
+    source_kind: str
+    source_label: str
     status: RunStatus
     cancel_requested: bool
     error: str | None
@@ -58,6 +62,7 @@ class RunRow:
             body=self.body,
             url=self.url,
             repo_url=self.repo_url,
+            ref=self.ref,
         )
 
 
@@ -166,7 +171,9 @@ class Store:
             raise LookupError(f"no workflow snapshot {snapshot_hash}")
         return _FILES.validate_python(row[0])
 
-    async def create_run(self, workflow: WorkflowRef, work: WorkItem) -> RunRow | None:
+    async def create_run(
+        self, workflow: WorkflowRef, source: Source, work: WorkItem
+    ) -> RunRow | None:
         """Insert a pending run unless one exists for (workflow, external_id).
 
         Returns None when one already exists.
@@ -177,20 +184,23 @@ class Store:
         ):
             await cur.execute(
                 sql.SQL(
-                    "INSERT INTO runs (workflow, snapshot_hash, "
-                    "external_id, title, body, url, repo_url) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                    "INSERT INTO runs (workflow, snapshot_hash, source_kind, "
+                    "source_label, external_id, title, body, url, repo_url, ref) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (workflow, external_id) DO NOTHING "
                     "RETURNING {}"
                 ).format(_RUN),
                 (
                     workflow.name,
                     workflow.snapshot_hash,
+                    source.kind,
+                    source.label,
                     work.external_id,
                     work.title,
                     work.body,
                     work.url,
                     work.repo_url,
+                    work.ref,
                 ),
             )
             return await cur.fetchone()

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fledge.control.store import Store, WorkflowRef
 from fledge.engine import Workflow
-from fledge.triggers import Trigger
+from fledge.triggers import Source, Trigger
 from fledge.workflows import load_workflows
 
 
@@ -13,6 +13,7 @@ from fledge.workflows import load_workflows
 class TriggerBinding:
     trigger: Trigger
     workflow: WorkflowRef
+    source: Source
 
 
 class SnapshotLoader:
@@ -44,6 +45,7 @@ def start_triggers(
         name: TriggerBinding(
             workflow.trigger.start(),
             WorkflowRef(name=name, snapshot_hash=snapshot_hash),
+            workflow.trigger.source,
         )
         for name, workflow in workflows.items()
     }
