@@ -19,7 +19,6 @@ from fledge.control.web import views
 from fledge.control.web.public_api import launch_run
 from fledge.control.web.schemas import (
     EventOut,
-    GuidanceIn,
     LaunchIn,
     RunOut,
     existing_run,
@@ -53,6 +52,18 @@ async def _events(store: Store, run_id: UUID, after: int) -> list[EventOut]:
     ]
 
 
+async def _live(
+    store: Store, run_id: UUID, after: int, agent: str | None, shown: int
+) -> Response:
+    detail = await run_detail(store, run_id)
+    if agent is None and views.agent_turns(detail.calls):
+        # The page was rendered before any agent ran, so it has no thread to
+        # update. Reloading opens it on the agent that is now running.
+        return Response(headers={"HX-Refresh": "true"})
+    events = await _events(store, run_id, after)
+    return HTMLResponse(str(views.run_live(detail, events, after, agent, shown)))
+
+
 def page_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRouter:
     router = APIRouter(default_response_class=HTMLResponse)
     workflow_names = sorted(workflows)
@@ -74,15 +85,18 @@ def page_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRou
         )
 
     @router.get("/runs/{run_id}")
-    async def run_page(run_id: UUID) -> str:
+    async def run_page(run_id: UUID, agent: str | None = None) -> str:
         detail = await run_detail(store, run_id)
-        return str(views.run_page(detail, await _events(store, run_id, 0)))
+        return str(views.run_page(detail, await _events(store, run_id, 0), agent))
 
     @router.get("/runs/{run_id}/live")
-    async def run_live(run_id: UUID, after: Annotated[int, Query(ge=0)] = 0) -> str:
-        detail = await run_detail(store, run_id)
-        events = await _events(store, run_id, after)
-        return str(views.run_live(detail, events, after))
+    async def run_live(
+        run_id: UUID,
+        after: Annotated[int, Query(ge=0)] = 0,
+        agent: str | None = None,
+        shown: Annotated[int, Query(ge=0)] = 0,
+    ) -> Response:
+        return await _live(store, run_id, after, agent, shown)
 
     @router.post("/runs/{run_id}/cancel")
     async def cancel(run_id: UUID) -> Response:
@@ -94,15 +108,5 @@ def page_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRou
                 headers=_REFRESH,
             )
         return HTMLResponse("", headers=_REFRESH)
-
-    @router.post("/runs/{run_id}/guidance")
-    async def add_guidance(run_id: UUID, request: Request) -> Response:
-        await existing_run(store, run_id)
-        try:
-            body = await _form(request, GuidanceIn)
-        except HTTPException as err:
-            return _message(err)
-        await store.add_guidance(run_id, "web", "web", body.body)
-        return HTMLResponse("", status_code=status.HTTP_201_CREATED, headers=_REFRESH)
 
     return router

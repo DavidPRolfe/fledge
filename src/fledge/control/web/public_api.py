@@ -11,13 +11,10 @@ from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import Store
 from fledge.control.web.schemas import (
     EventOut,
-    GuidanceIn,
-    GuidanceOut,
     LaunchIn,
     RunDetail,
     RunOut,
     existing_run,
-    guidance_out,
     run_detail,
 )
 
@@ -71,15 +68,5 @@ def public_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIR
         if not await store.request_cancel(run_id):
             raise HTTPException(status.HTTP_409_CONFLICT, "run has already finished")
         return RunOut.model_validate(await existing_run(store, run_id))
-
-    @router.post("/runs/{run_id}/guidance", status_code=status.HTTP_201_CREATED)
-    async def add_guidance(run_id: UUID, body: GuidanceIn) -> GuidanceOut:
-        await existing_run(store, run_id)
-        guidance = await store.add_guidance(run_id, "web", "web", body.body)
-        if guidance is None:
-            # Only a repeated external_id makes the store skip the insert, and
-            # web guidance has none.
-            raise RuntimeError("guidance without an external id was not inserted")
-        return guidance_out(guidance)
 
     return router
