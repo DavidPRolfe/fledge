@@ -53,4 +53,3 @@ schema is served at `/docs`.
 | `GET /api/runs/{id}/events?after={event_id}` | Events after a cursor. |
 | `POST /api/runs` | Launch a run: `{"workflow": "tickets", "ref": "12"}`. |
 | `POST /api/runs/{id}/cancel` | Cancel a run. |
-| `POST /api/runs/{id}/guidance` | Send guidance: `{"body": "..."}`. |
