@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from fledge.harnesses import ClaudeCode, Codex
-from fledge.harnesses.base import Harness, Turn
+from fledge.builtin.harnesses import ClaudeCode, Codex
+from fledge.harnesses import Harness, Turn
 
 FAKE_CLI = """\
 #!{python}

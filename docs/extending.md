@@ -126,7 +126,7 @@ other than Claude Code or Codex.
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fledge.harnesses.base import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, run_cli
 
 
 @dataclass(frozen=True)

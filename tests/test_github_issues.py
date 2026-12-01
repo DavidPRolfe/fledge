@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from fledge.builtin.github.api import MissingTokenError
+from fledge.builtin.triggers.github import GitHubIssuesTrigger
 from fledge.core import WorkItem
-from fledge.github.api import MissingTokenError
-from fledge.github.issues import GitHubIssuesTrigger
 from fledge.triggers import Comment, Trigger, TriggerCheckError
 
 Handler = Callable[[httpx.Request], httpx.Response]

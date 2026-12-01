@@ -12,12 +12,7 @@ from pydantic import JsonValue
 
 from fledge import engine
 from fledge.agents import Agent
-from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, until
-from fledge.control.store import CallRow
-from fledge.core import Repo, Run, WorkItem
-from fledge.engine import PendingCall, workflow
-from fledge.github import (
-    GitHubIssues,
+from fledge.builtin.github import (
     PullRequest,
     api,
     checks_green,
@@ -27,8 +22,13 @@ from fledge.github import (
     pulls,
     push,
 )
-from fledge.github.api import MissingTokenError
-from fledge.harnesses.base import Harness, Turn, TurnResult
+from fledge.builtin.github.api import MissingTokenError
+from fledge.builtin.triggers import GitHubIssues
+from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, until
+from fledge.control.store import CallRow
+from fledge.core import Repo, Run, WorkItem
+from fledge.engine import PendingCall, workflow
+from fledge.harnesses import Harness, Turn, TurnResult
 
 CREDENTIAL = "ghp_test_credential"
 REPO = "/repos/acme/api"
@@ -916,9 +916,9 @@ def test_open_pull_request_and_push_prompt_the_agent_then_verify(
     assert finished[-1] == pr
     assert [(c.kind, c.name, c.function) for c in calls] == [
         ("step", "implementer", "fledge.agents:run_turn"),
-        ("step", "verify_opened", "fledge.github.pulls:verify_opened"),
+        ("step", "verify_opened", "fledge.builtin.github.pulls:verify_opened"),
         ("step", "implementer", "fledge.agents:run_turn"),
-        ("step", "verify_pushed", "fledge.github.pulls:verify_pushed"),
+        ("step", "verify_pushed", "fledge.builtin.github.pulls:verify_pushed"),
     ]
     assert calls[1].args == {"repo": repo_json(repo)}
     assert calls[3].args == {"repo": repo_json(repo)}

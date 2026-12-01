@@ -6,8 +6,8 @@ from datetime import datetime
 import httpx
 from pydantic import BaseModel, TypeAdapter
 
+from fledge.builtin.github import api
 from fledge.core import WorkItem
-from fledge.github import api
 from fledge.triggers import Comment, TriggerCheckError
 
 
