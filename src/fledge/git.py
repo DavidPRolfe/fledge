@@ -80,14 +80,13 @@ def _repository_name(url: str) -> str:
     return name
 
 
-@step
-def clone_repo(ctx: StepContext, url: str) -> Repo:
-    """Clone into the workspace and check out the run's working branch.
+def clone(workspace: Path, url: str) -> Path:
+    """Clone into the workspace's own directory for the repository.
 
     Uses GITHUB_TOKEN when it is set; without it the clone is anonymous, which
     works for public repositories and fails for private ones.
     """
-    path = ctx.workspace / "repos" / _repository_name(url)
+    path = workspace / "repos" / _repository_name(url)
     path.parent.mkdir(parents=True, exist_ok=True)
     git(
         path.parent,
@@ -97,6 +96,13 @@ def clone_repo(ctx: StepContext, url: str) -> Repo:
         str(path),
         token=os.environ.get(GITHUB_TOKEN_ENV),
     )
+    return path
+
+
+@step
+def clone_repo(ctx: StepContext, url: str) -> Repo:
+    """Clone into the workspace and check out the run's working branch."""
+    path = clone(ctx.workspace, url)
     base = git(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     base = base.removeprefix("origin/")
     branch = f"fledge/{ctx.run_id.hex[:8]}"

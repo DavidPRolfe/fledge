@@ -27,9 +27,9 @@ from fledge.checks import (
     WaitContext,
     wait,
 )
-from fledge.core import Repo, StepContext
+from fledge.core import Repo, StepContext, WorkItem
 from fledge.engine import step
-from fledge.git import git
+from fledge.git import clone, git
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,11 @@ class PullRequest:
 
 class _Head(BaseModel):
     sha: str
+    ref: str
+
+
+class _Base(BaseModel):
+    ref: str
 
 
 class _PullRequest(BaseModel):
@@ -86,6 +91,11 @@ class _PullRequest(BaseModel):
     draft: bool
     merged_at: datetime | None
     head: _Head
+    base: _Base
+
+
+class _Message(BaseModel):
+    message: str
 
 
 class _App(BaseModel):
@@ -317,6 +327,127 @@ def mark_ready(ctx: StepContext, pr: PullRequest) -> None:
     with api.client(api.token()) as client:
         ready_for_review(client, pr)
     ctx.log(f"marked {pr.url} ready for review")
+
+
+_COMMIT_ID = re.compile(r"(?P<number>\d+)@(?P<sha>[0-9a-f]{40})")
+_COMMENT_KEY = re.compile(r"[\w.-]+")
+_UNMERGEABLE = frozenset({httpx.codes.METHOD_NOT_ALLOWED, httpx.codes.CONFLICT})
+
+
+def commit_id(number: int, sha: str) -> str:
+    """The `external_id` of a work item that is one commit of a pull request."""
+    return f"{number}@{sha}"
+
+
+def parse_commit_id(external_id: str) -> tuple[int, str]:
+    match = _COMMIT_ID.fullmatch(external_id)
+    if match is None:
+        raise ValueError(
+            f"work item {external_id!r} is not a commit of a pull request; "
+            "use the GitHubPullRequests trigger"
+        )
+    return int(match["number"]), match["sha"]
+
+
+@step
+def checkout_pull_request(ctx: StepContext, work: WorkItem) -> PullRequest:
+    """Clone the repository and check out the commit the work item names.
+
+    For work from the GitHubPullRequests trigger. The returned repository's
+    `branch` is the pull request's head branch and its `base` the branch the
+    pull request targets.
+    """
+    number, sha = parse_commit_id(work.external_id)
+    owner, name = _github_repo(work.repo_url)
+    token = api.token()
+    with api.client(token) as client:
+        response = client.get(f"/repos/{owner}/{name}/pulls/{number}")
+    response.raise_for_status()
+    state = _PullRequest.model_validate_json(response.content)
+    path = clone(ctx.workspace, work.repo_url)
+    # A pull request from a fork has its commits only under this ref.
+    git(path, "fetch", "origin", f"refs/pull/{number}/head", token=token)
+    git(path, "switch", "--force-create", state.head.ref, sha)
+    ctx.log(f"checked out {state.html_url} at {sha} in {path}")
+    repo = Repo(work.repo_url, path, state.head.ref, state.base.ref)
+    return PullRequest(repo, number, state.html_url)
+
+
+def _comment_marker(key: str) -> str:
+    return f"<!-- fledge:{key} -->"
+
+
+def post_comment(
+    client: httpx.Client, pr: PullRequest, body: str, key: str | None
+) -> None:
+    owner, name = _github_repo(pr.repo.url)
+    issues = f"/repos/{owner}/{name}/issues"
+    if key is None:
+        response = client.post(f"{issues}/{pr.number}/comments", json={"body": body})
+        response.raise_for_status()
+        return
+    if not _COMMENT_KEY.fullmatch(key):
+        raise ValueError(f"key must be letters, digits, '.', '_' or '-', got {key!r}")
+    marker = _comment_marker(key)
+    marked = f"{body}\n\n{marker}"
+    response = client.get("/user")
+    response.raise_for_status()
+    own_login = api.User.model_validate_json(response.content).login
+    existing = next(
+        (
+            comment.id
+            for page in api.get_pages(client, f"{issues}/{pr.number}/comments", {})
+            for comment in _ISSUE_COMMENTS.validate_json(page)
+            if comment.user.login == own_login and marker in comment.body
+        ),
+        None,
+    )
+    if existing is None:
+        response = client.post(f"{issues}/{pr.number}/comments", json={"body": marked})
+    else:
+        response = client.patch(f"{issues}/comments/{existing}", json={"body": marked})
+    response.raise_for_status()
+
+
+@step
+def comment(
+    ctx: StepContext, pr: PullRequest, body: str, key: str | None = None
+) -> None:
+    """Comment on the pull request.
+
+    With a `key`, later calls with the same key edit that comment instead of
+    posting another, across runs as well as within one.
+    """
+    with api.client(api.token()) as client:
+        post_comment(client, pr, body, key)
+    ctx.log(f"commented on {pr.url}")
+
+
+def merge_pull_request(
+    client: httpx.Client, pr: PullRequest, sha: str, method: str
+) -> None:
+    owner, name = _github_repo(pr.repo.url)
+    response = client.put(
+        f"/repos/{owner}/{name}/pulls/{pr.number}/merge",
+        json={"merge_method": method, "sha": sha},
+    )
+    if response.status_code in _UNMERGEABLE:
+        reason = _Message.model_validate_json(response.content).message
+        raise RuntimeError(f"GitHub did not merge {pr.url} at {sha}: {reason}")
+    response.raise_for_status()
+
+
+@step
+def merge(
+    ctx: StepContext,
+    pr: PullRequest,
+    method: Literal["merge", "squash", "rebase"] = "squash",
+) -> None:
+    """Merge the pull request, provided its head is still the checked-out commit."""
+    sha = git(pr.repo.path, "rev-parse", "HEAD")
+    with api.client(api.token()) as client:
+        merge_pull_request(client, pr, sha, method)
+    ctx.log(f"merged {pr.url} at {sha}")
 
 
 @dataclass(frozen=True)

@@ -15,8 +15,11 @@ from fledge.agents import Agent
 from fledge.builtin.github import (
     PullRequest,
     api,
+    checkout_pull_request,
     checks_green,
+    comment,
     mark_ready,
+    merge,
     merged,
     open_pull_request,
     pulls,
@@ -302,6 +305,7 @@ class FakeGitHub:
         bodies: dict[str, Json | list[Json]] = {
             f"{REPO}/pulls": self.open_pulls,
             f"{REPO}/pulls/5": self._pull(),
+            f"{REPO}/pulls/5/merge": {"merged": True},
             f"{REPO}/pulls/5/reviews": self.reviews,
             f"{REPO}/pulls/5/comments": self.review_comments,
             f"{REPO}/issues/5/comments": self.issue_comments,
@@ -349,7 +353,8 @@ class FakeGitHub:
             "state": self.state,
             "draft": self.draft,
             "merged_at": self.merged_at,
-            "head": {"sha": SHA},
+            "head": {"sha": SHA, "ref": "feature"},
+            "base": {"ref": "main"},
         }
 
     def client(self) -> httpx.Client:
@@ -370,7 +375,8 @@ def open_pull(number: int) -> Json:
         "state": "open",
         "draft": True,
         "merged_at": None,
-        "head": {"sha": SHA},
+        "head": {"sha": SHA, "ref": "feature"},
+        "base": {"ref": "main"},
     }
 
 
@@ -472,6 +478,172 @@ def test_mark_ready_raises_graphql_errors(repo: Repo) -> None:
 
     with pytest.raises(RuntimeError, match="not allowed"):
         pulls.ready_for_review(github.client(), pull_request(repo))
+
+
+def pr_json(repo: Repo) -> dict[str, JsonValue]:
+    return {"repo": repo_json(repo), "number": 5, "url": pull_request(repo).url}
+
+
+@pytest.mark.usefixtures("token")
+def test_checkout_pull_request_checks_out_the_commit_of_a_fork(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo, tmp_path: Path
+) -> None:
+    sha = git(repo.path, "rev-parse", "HEAD")
+    git(repo.path, "push", "origin", "HEAD:refs/pull/5/head")
+    url = "https://github.com/acme/api.git"
+    (tmp_path / "empty-gitconfig").write_text(
+        f'[url "{tmp_path / "origin.git"}"]\n\tinsteadOf = {url}\n'
+    )
+    use_fake_github(monkeypatch, FakeGitHub())
+    work = replace(FakeContext(tmp_path).work, external_id=f"5@{sha}", repo_url=url)
+    ctx = FakeContext(tmp_path / "checkout", work)
+
+    result = checkout_pull_request.execute(
+        ctx, {"work": engine.dump_args(checkout_pull_request.fn, (work,), {})["work"]}
+    )
+
+    path = tmp_path / "checkout" / "repos" / "api"
+    assert result == {
+        "repo": {"url": url, "path": str(path), "branch": "feature", "base": "main"},
+        "number": 5,
+        "url": "https://github.com/acme/api/pull/5",
+    }
+    assert git(path, "rev-parse", "HEAD") == sha
+    assert git(path, "diff", "--name-only", "origin/main...HEAD") == "README.md"
+
+
+def test_checkout_pull_request_refuses_work_that_is_not_a_pull_request_commit(
+    tmp_path: Path,
+) -> None:
+    ctx = FakeContext(tmp_path)
+
+    with pytest.raises(ValueError, match="GitHubPullRequests"):
+        checkout_pull_request.execute(
+            ctx,
+            {
+                "work": engine.dump_args(checkout_pull_request.fn, (ctx.work,), {})[
+                    "work"
+                ]
+            },
+        )
+
+
+@dataclass
+class FakeComments:
+    """The conversation of pull request 5, as fledge-bot sees it."""
+
+    comments: list[Json] = field(default_factory=list)
+    writes: list[tuple[str, str, str]] = field(default_factory=list)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET":
+            body = user("fledge-bot") if path == "/user" else self.comments
+            return httpx.Response(200, json=body)
+        self.writes.append((request.method, path, json.loads(request.content)["body"]))
+        return httpx.Response(200, json={})
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(self.handle),
+        )
+
+
+MARKED = "old\n\n<!-- fledge:risk -->"
+
+
+@pytest.mark.parametrize(
+    ("existing", "key", "write"),
+    [
+        ([], None, ("POST", f"{REPO}/issues/5/comments", "new")),
+        (
+            [{**issue_comment("fledge-bot", MARKED, BEFORE), "id": 7}],
+            None,
+            ("POST", f"{REPO}/issues/5/comments", "new"),
+        ),
+        (
+            [],
+            "risk",
+            ("POST", f"{REPO}/issues/5/comments", "new\n\n<!-- fledge:risk -->"),
+        ),
+        (
+            [
+                {**issue_comment("mallory", MARKED, BEFORE), "id": 6},
+                {**issue_comment("fledge-bot", MARKED, BEFORE), "id": 7},
+            ],
+            "risk",
+            ("PATCH", f"{REPO}/issues/comments/7", "new\n\n<!-- fledge:risk -->"),
+        ),
+        (
+            [{**issue_comment("fledge-bot", MARKED, BEFORE), "id": 7}],
+            "other",
+            ("POST", f"{REPO}/issues/5/comments", "new\n\n<!-- fledge:other -->"),
+        ),
+    ],
+)
+def test_comment_edits_its_own_comment_with_the_same_key(
+    repo: Repo, existing: list[Json], key: str | None, write: tuple[str, str, str]
+) -> None:
+    github = FakeComments(existing)
+
+    pulls.post_comment(github.client(), pull_request(repo), "new", key)
+
+    assert github.writes == [write]
+
+
+def test_comment_refuses_a_key_that_would_break_its_marker(repo: Repo) -> None:
+    with pytest.raises(ValueError, match="key must be"):
+        pulls.post_comment(FakeComments().client(), pull_request(repo), "new", "-->")
+
+
+@pytest.mark.usefixtures("token")
+def test_comment_step_posts_with_the_token(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo
+) -> None:
+    github = FakeComments()
+    tokens: list[str] = []
+
+    def client(token: str) -> httpx.Client:
+        tokens.append(token)
+        return github.client()
+
+    monkeypatch.setattr(api, "client", client)
+
+    comment.execute(FakeContext(repo.path), {"pr": pr_json(repo), "body": "hi"})
+
+    assert github.writes == [("POST", f"{REPO}/issues/5/comments", "hi")]
+    assert tokens == [CREDENTIAL]
+
+
+@pytest.mark.usefixtures("token")
+def test_merge_names_the_checked_out_commit(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo
+) -> None:
+    github = FakeGitHub()
+    use_fake_github(monkeypatch, github)
+
+    merge.execute(FakeContext(repo.path), {"pr": pr_json(repo), "method": "rebase"})
+
+    [request] = github.requests
+    assert (request.method, request.url.path) == ("PUT", f"{REPO}/pulls/5/merge")
+    assert json.loads(request.content) == {
+        "merge_method": "rebase",
+        "sha": git(repo.path, "rev-parse", "HEAD"),
+    }
+
+
+@pytest.mark.parametrize("code", [405, 409])
+def test_merge_reports_why_github_refused(repo: Repo, code: int) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(code, json={"message": "Head branch was modified"})
+
+    client = httpx.Client(
+        base_url="https://api.github.com", transport=httpx.MockTransport(handler)
+    )
+
+    with pytest.raises(RuntimeError, match="Head branch was modified"):
+        pulls.merge_pull_request(client, pull_request(repo), SHA, "squash")
 
 
 LOG = "\n".join(f"log line {n}" for n in range(60))

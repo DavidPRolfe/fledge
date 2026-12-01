@@ -1,12 +1,13 @@
-"""Trigger for open GitHub issues in one repository that carry a label."""
+"""Triggers for one GitHub repository: labelled issues, and pull requests."""
 
 from dataclasses import dataclass
 from datetime import datetime
 
 import httpx
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
 from fledge.builtin.github import api
+from fledge.builtin.github.pulls import commit_id, parse_commit_id
 from fledge.core import WorkItem
 from fledge.triggers import Comment, Source, TriggerCheckError
 
@@ -23,9 +24,145 @@ class _Issue(BaseModel):
     pull_request: _PullRequestLink | None = None
 
 
+class _CheckRollup(BaseModel):
+    state: str
+
+
+class _Commit(BaseModel):
+    oid: str
+    status_check_rollup: _CheckRollup | None = Field(alias="statusCheckRollup")
+
+
+class _CommitNode(BaseModel):
+    commit: _Commit
+
+
+class _Commits(BaseModel):
+    nodes: list[_CommitNode]
+
+
+class _PullRequest(BaseModel):
+    number: int
+    title: str
+    body: str
+    url: str
+    is_draft: bool = Field(alias="isDraft")
+    commits: _Commits
+
+
+class _PageInfo(BaseModel):
+    has_next_page: bool = Field(alias="hasNextPage")
+    end_cursor: str | None = Field(alias="endCursor")
+
+
+class _PullRequests(BaseModel):
+    page_info: _PageInfo = Field(alias="pageInfo")
+    nodes: list[_PullRequest]
+
+
+class _Repository(BaseModel):
+    pull_requests: _PullRequests = Field(alias="pullRequests")
+
+
+class _Data(BaseModel):
+    repository: _Repository
+
+
+class _GraphQLError(BaseModel):
+    message: str
+
+
+class _OpenPullRequests(BaseModel):
+    data: _Data | None = None
+    errors: list[_GraphQLError] = Field(default_factory=list)
+
+
 _ISSUES = TypeAdapter(list[_Issue])
 _COMMENTS = TypeAdapter(list[api.IssueComment])
 _SOURCE = Source(kind="github.issue", label="GitHub issue")
+_PULL_REQUEST_SOURCE = Source(kind="github.pull_request", label="GitHub pull request")
+
+# One request covers a page of pull requests with their CI state, where the
+# REST API needs several requests per pull request.
+_OPEN_PULL_REQUESTS = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        title
+        body
+        url
+        isDraft
+        commits(last: 1) {
+          nodes { commit { oid statusCheckRollup { state } } }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def _raise_for_access(response: httpx.Response, repo: str, action: str) -> None:
+    if response.status_code == httpx.codes.UNAUTHORIZED:
+        raise TriggerCheckError(
+            "GitHub rejected GITHUB_TOKEN; it may be expired or revoked"
+        )
+    # GitHub answers 404 rather than 403 for private repositories the
+    # token cannot see.
+    if response.status_code in (httpx.codes.FORBIDDEN, httpx.codes.NOT_FOUND):
+        raise TriggerCheckError(
+            f"GITHUB_TOKEN cannot {action} {repo} "
+            f"(HTTP {response.status_code}). It needs Contents read/write, "
+            "Issues read, Pull requests read/write and, to watch CI, Checks, "
+            "Commit statuses and Actions read on the repository."
+        )
+    response.raise_for_status()
+
+
+def _check_push(token: str, repo: str, transport: httpx.BaseTransport | None) -> None:
+    with httpx.Client(
+        base_url=api.GIT_URL,
+        auth=httpx.BasicAuth("x-access-token", token),
+        transport=transport,
+    ) as client:
+        # The ref advertisement git fetches before a push; GitHub answers
+        # it only for credentials that may push.
+        push = client.get(
+            f"/{repo}.git/info/refs", params={"service": "git-receive-pack"}
+        )
+    _raise_for_access(push, repo, "push to")
+
+
+def _human_comments(
+    client: httpx.Client, repo: str, number: int, since: datetime
+) -> list[Comment]:
+    """Comments created after `since` by accounts that are not bots.
+
+    `since` must be timezone-aware: GitHub timestamps are UTC.
+    """
+    if since.tzinfo is None:
+        raise ValueError("since must be timezone-aware")
+    # GitHub's `since` filters on updated_at, which still narrows the
+    # transfer; created_at is checked below so edits to old comments
+    # are not delivered again.
+    pages = api.get_pages(
+        client,
+        f"/repos/{repo}/issues/{number}/comments",
+        {"since": since.isoformat()},
+    )
+    return [
+        Comment(
+            external_id=str(comment.id),
+            author=comment.user.login,
+            body=comment.body,
+        )
+        for page in pages
+        for comment in _COMMENTS.validate_json(page)
+        if comment.created_at > since and comment.user.type != "Bot"
+    ]
 
 
 class GitHubIssuesTrigger:
@@ -75,36 +212,9 @@ class GitHubIssuesTrigger:
         with self._client() as client:
             repo = client.get(f"/repos/{self._repo}")
             issues = client.get(f"/repos/{self._repo}/issues", params={"per_page": "1"})
-        self._raise_for_access(repo, "see")
-        self._raise_for_access(issues, "read the issues of")
-        with httpx.Client(
-            base_url=api.GIT_URL,
-            auth=httpx.BasicAuth("x-access-token", self._token),
-            transport=self._transport,
-        ) as client:
-            # The ref advertisement git fetches before a push; GitHub answers
-            # it only for credentials that may push.
-            push = client.get(
-                f"/{self._repo}.git/info/refs",
-                params={"service": "git-receive-pack"},
-            )
-        self._raise_for_access(push, "push to")
-
-    def _raise_for_access(self, response: httpx.Response, action: str) -> None:
-        if response.status_code == httpx.codes.UNAUTHORIZED:
-            raise TriggerCheckError(
-                "GitHub rejected GITHUB_TOKEN; it may be expired or revoked"
-            )
-        # GitHub answers 404 rather than 403 for private repositories the
-        # token cannot see.
-        if response.status_code in (httpx.codes.FORBIDDEN, httpx.codes.NOT_FOUND):
-            raise TriggerCheckError(
-                f"GITHUB_TOKEN cannot {action} {self._repo} "
-                f"(HTTP {response.status_code}). It needs Contents read/write, "
-                "Issues read, Pull requests read/write and, to watch CI, Checks, "
-                "Commit statuses and Actions read on the repository."
-            )
-        response.raise_for_status()
+        _raise_for_access(repo, self._repo, "see")
+        _raise_for_access(issues, self._repo, "read the issues of")
+        _check_push(self._token, self._repo, self._transport)
 
     def poll(self) -> list[WorkItem]:
         with self._client() as client:
@@ -121,31 +231,8 @@ class GitHubIssuesTrigger:
         ]
 
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
-        """Comments created after `since` by accounts that are not bots.
-
-        `since` must be timezone-aware: GitHub timestamps are UTC.
-        """
-        if since.tzinfo is None:
-            raise ValueError("since must be timezone-aware")
         with self._client() as client:
-            # GitHub's `since` filters on updated_at, which still narrows the
-            # transfer; created_at is checked below so edits to old comments
-            # are not delivered again.
-            pages = api.get_pages(
-                client,
-                f"/repos/{self._repo}/issues/{int(item_external_id)}/comments",
-                {"since": since.isoformat()},
-            )
-        return [
-            Comment(
-                external_id=str(comment.id),
-                author=comment.user.login,
-                body=comment.body,
-            )
-            for page in pages
-            for comment in _COMMENTS.validate_json(page)
-            if comment.created_at > since and comment.user.type != "Bot"
-        ]
+            return _human_comments(client, self._repo, int(item_external_id), since)
 
 
 @dataclass(frozen=True)
@@ -170,3 +257,103 @@ class GitHubIssues:
 
     def start(self) -> GitHubIssuesTrigger:
         return GitHubIssuesTrigger(self.repo, self.label)
+
+
+class GitHubPullRequestsTrigger:
+    """Open pull requests in `repo` that are out of draft with passing checks.
+
+    Each work item is one commit of a pull request, so a pull request that
+    qualifies again after a push is new work. A commit with no checks at all
+    never qualifies: right after a push that is indistinguishable from CI not
+    having registered yet.
+
+    The token and `transport` are as for GitHubIssuesTrigger.
+    """
+
+    def __init__(
+        self, repo: str, *, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        self._token = api.token()
+        self._repo = repo
+        self._transport = transport
+
+    def _client(self) -> httpx.Client:
+        return api.client(self._token, self._transport)
+
+    def check(self) -> None:
+        """Check GITHUB_TOKEN can read the repository's pull requests and push.
+
+        Pushing stands in for merging, which needs the same Contents write
+        permission and cannot be checked without merging something.
+        """
+        with self._client() as client:
+            repo = client.get(f"/repos/{self._repo}")
+            pulls = client.get(f"/repos/{self._repo}/pulls", params={"per_page": "1"})
+        _raise_for_access(repo, self._repo, "see")
+        _raise_for_access(pulls, self._repo, "read the pull requests of")
+        _check_push(self._token, self._repo, self._transport)
+
+    def _page(self, client: httpx.Client, after: str | None) -> _PullRequests:
+        owner, name = self._repo.split("/")
+        response = client.post(
+            "/graphql",
+            json={
+                "query": _OPEN_PULL_REQUESTS,
+                "variables": {"owner": owner, "name": name, "after": after},
+            },
+        )
+        response.raise_for_status()
+        answer = _OpenPullRequests.model_validate_json(response.content)
+        if answer.errors or answer.data is None:
+            raise RuntimeError(
+                f"GitHub did not list the pull requests of {self._repo}: "
+                + "; ".join(error.message for error in answer.errors)
+            )
+        return answer.data.repository.pull_requests
+
+    def poll(self) -> list[WorkItem]:
+        items: list[WorkItem] = []
+        after: str | None = None
+        with self._client() as client:
+            while True:
+                page = self._page(client, after)
+                items += [
+                    WorkItem(
+                        external_id=commit_id(pull.number, node.commit.oid),
+                        title=pull.title,
+                        body=pull.body,
+                        url=pull.url,
+                        repo_url=f"https://github.com/{self._repo}.git",
+                        ref=f"{self._repo}#{pull.number}",
+                    )
+                    for pull in page.nodes
+                    for node in pull.commits.nodes
+                    if not pull.is_draft
+                    and node.commit.status_check_rollup is not None
+                    and node.commit.status_check_rollup.state == "SUCCESS"
+                ]
+                if not page.page_info.has_next_page:
+                    return items
+                after = page.page_info.end_cursor
+
+    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
+        number, _ = parse_commit_id(item_external_id)
+        with self._client() as client:
+            return _human_comments(client, self._repo, number, since)
+
+
+@dataclass(frozen=True)
+class GitHubPullRequests:
+    """Declares a GitHubPullRequestsTrigger in workflow code; see TriggerSpec."""
+
+    repo: str
+
+    def __post_init__(self) -> None:
+        api.check_repo(self.repo)
+
+    @property
+    def source(self) -> Source:
+        return _PULL_REQUEST_SOURCE
+
+    def start(self) -> GitHubPullRequestsTrigger:
+        return GitHubPullRequestsTrigger(self.repo)

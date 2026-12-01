@@ -144,11 +144,34 @@ for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
 | `open_pull_request(agent, repo, draft=False)` | Has the agent commit, push and open a pull request. Returns a `PullRequest`. |
 | `push(agent, pr)` | Has the agent merge in anything new on the remote branch, commit and push. |
 | `mark_ready(pr)` | Takes a draft pull request out of draft. |
+| `checkout_pull_request(work)` | Clones the repository and checks out a pull request found by `GitHubPullRequests`. Returns a `PullRequest`. |
+| `comment(pr, body, key=None)` | Comments on the pull request. With a `key`, later calls edit that comment instead of posting another. |
+| `merge(pr, method="squash")` | Merges the pull request if its head is still the checked-out commit. |
 
 The agent does the git work, so it writes the commit messages and the pull
 request description and resolves conflicts with commits other people push to
 the branch. Fledge then verifies the result: a clean working tree, the branch
 on `origin` at the local `HEAD`, and one open pull request.
+
+### Existing pull requests
+
+`GitHubPullRequests(repo="owner/name")` starts a run for each commit of a pull
+request that is out of draft with passing checks, whoever opened it. A new
+push that passes its checks starts a new run. Start the workflow with
+`checkout_pull_request`:
+
+```python
+@workflow(trigger=GitHubPullRequests(repo="owner/name"))
+def label_size(run: Run) -> None:
+    pr = checkout_pull_request(run.work)
+    files = changed_files(pr.repo)
+    comment(pr, f"{len(files)} files changed.", key="size")
+```
+
+`pr.repo.base` is the branch the pull request targets, so a step can diff
+`origin/{repo.base}...HEAD` to see the change.
+[`examples/jev_automerge.py`](https://github.com/DavidPRolfe/fledge/blob/main/examples/jev_automerge.py)
+rates each pull request's risk in a custom step and merges the low-risk ones.
 
 ## Sandboxes
 

@@ -2,8 +2,11 @@
 
 from fledge.builtin.github.pulls import (
     PullRequest,
+    checkout_pull_request,
     checks_green,
+    comment,
     mark_ready,
+    merge,
     merged,
     open_pull_request,
     push,
@@ -11,8 +14,11 @@ from fledge.builtin.github.pulls import (
 
 __all__ = [
     "PullRequest",
+    "checkout_pull_request",
     "checks_green",
+    "comment",
     "mark_ready",
+    "merge",
     "merged",
     "open_pull_request",
     "push",
