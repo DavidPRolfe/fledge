@@ -12,19 +12,10 @@ progress and its finished runs. **All runs** searches every run by title or
 ticket number and filters by workflow and status; a filtered view's address
 can be bookmarked or shared.
 
-## Launch a run
+## Start a run
 
 Label an issue and the trigger picks it up on its next poll, every 30 seconds
 by default. Each issue gets one run per workflow.
-
-To launch a run yourself, for any issue with or without the label, use the
-launch box in the web view or the CLI:
-
-```bash
-uv run fledge submit --workflow tickets 12 14 15
-```
-
-Use this to run an issue again.
 
 ## Follow a run
 

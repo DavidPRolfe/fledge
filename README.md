@@ -42,7 +42,7 @@ Documentation is at <https://davidprolfe.github.io/fledge/>:
 - [Get started](https://davidprolfe.github.io/fledge/): take one issue to a pull request.
 - [What's fledge?](https://davidprolfe.github.io/fledge/what-is-fledge): the pieces and what you can change.
 - [Workflows](https://davidprolfe.github.io/fledge/workflows): agents, gates, pull requests and sandboxes.
-- [Runs](https://davidprolfe.github.io/fledge/runs): launching, following, steering and cancelling.
+- [Runs](https://davidprolfe.github.io/fledge/runs): starting, following, steering and cancelling.
 - [Extending](https://davidprolfe.github.io/fledge/extending): custom steps, checks, harnesses and triggers.
 - [Reference](https://davidprolfe.github.io/fledge/reference): settings, credentials, CLI and HTTP API.
 

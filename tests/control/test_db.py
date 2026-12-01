@@ -16,4 +16,4 @@ def test_migrate_creates_schema_and_is_repeatable(database_url: str) -> None:
         versions = conn.execute("SELECT count(*) FROM schema_migrations").fetchone()
 
     assert {"runs", "calls", "events", "guidance", "workflow_snapshots"} <= tables
-    assert versions == (1,)
+    assert versions == (3,)

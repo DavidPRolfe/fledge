@@ -1,7 +1,7 @@
 import json
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -12,12 +12,7 @@ from pydantic import JsonValue
 
 from fledge import engine
 from fledge.agents import Agent
-from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, until
-from fledge.control.store import CallRow
-from fledge.core import Repo, Run, WorkItem
-from fledge.engine import PendingCall, workflow
-from fledge.github import (
-    GitHubIssues,
+from fledge.builtin.github import (
     PullRequest,
     api,
     checks_green,
@@ -27,8 +22,13 @@ from fledge.github import (
     pulls,
     push,
 )
-from fledge.github.api import MissingTokenError
-from fledge.harnesses.base import Harness, Turn, TurnResult
+from fledge.builtin.github.api import MissingTokenError
+from fledge.builtin.triggers import GitHubIssues
+from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, until
+from fledge.control.store import CallRow
+from fledge.core import Repo, Run, WorkItem
+from fledge.engine import PendingCall, workflow
+from fledge.harnesses import Harness, Turn, TurnResult
 
 CREDENTIAL = "ghp_test_credential"
 REPO = "/repos/acme/api"
@@ -916,9 +916,9 @@ def test_open_pull_request_and_push_prompt_the_agent_then_verify(
     assert finished[-1] == pr
     assert [(c.kind, c.name, c.function) for c in calls] == [
         ("step", "implementer", "fledge.agents:run_turn"),
-        ("step", "verify_opened", "fledge.github.pulls:verify_opened"),
+        ("step", "verify_opened", "fledge.builtin.github.pulls:verify_opened"),
         ("step", "implementer", "fledge.agents:run_turn"),
-        ("step", "verify_pushed", "fledge.github.pulls:verify_pushed"),
+        ("step", "verify_pushed", "fledge.builtin.github.pulls:verify_pushed"),
     ]
     assert calls[1].args == {"repo": repo_json(repo)}
     assert calls[3].args == {"repo": repo_json(repo)}
@@ -927,7 +927,7 @@ def test_open_pull_request_and_push_prompt_the_agent_then_verify(
     assert "fledge/abc" in open_prompt
     assert "trunk" in open_prompt
     assert "--draft" in open_prompt
-    assert WORK.url in open_prompt
+    assert "https://github.com/acme/api/issues/12" in open_prompt
     push_prompt = calls[2].args["prompt"]
     assert isinstance(push_prompt, str)
     assert "fledge/abc" in push_prompt
@@ -947,6 +947,25 @@ def test_open_pull_request_without_draft_does_not_ask_for_one(tmp_path: Path) ->
     prompt = outcome.call.args["prompt"]
     assert isinstance(prompt, str)
     assert "draft" not in prompt
+
+
+def test_open_pull_request_for_work_without_a_link_references_no_ticket(
+    tmp_path: Path,
+) -> None:
+    repo = Repo("https://github.com/acme/api", tmp_path, "fledge/abc", "main")
+
+    @workflow(trigger=GitHubIssues("acme/api", "fledge"))
+    def publish(run: Run) -> None:
+        open_pull_request(implementer, repo)
+
+    work = replace(WORK, url=None)
+    outcome = engine.replay(publish, Run(uuid4(), work), SINCE, [])
+
+    assert isinstance(outcome, engine.Suspended)
+    prompt = outcome.call.args["prompt"]
+    assert isinstance(prompt, str)
+    assert "ticket" not in prompt
+    assert "None" not in prompt
 
 
 @pytest.mark.usefixtures("token")

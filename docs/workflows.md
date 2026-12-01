@@ -11,16 +11,16 @@ per work item and calls steps, agents and checks.
 ```python
 # workflows/tickets.py
 from fledge import Agent, Run, until, workflow
-from fledge.git import clone_repo
-from fledge.github import (
-    GitHubIssues,
+from fledge.builtin.github import (
     checks_green,
     mark_ready,
     merged,
     open_pull_request,
     push,
 )
-from fledge.harnesses import ClaudeCode
+from fledge.builtin.harnesses import ClaudeCode
+from fledge.builtin.triggers import GitHubIssues
+from fledge.git import clone_repo
 
 IMPLEMENT = """\
 Resolve this ticket: {work.title}
@@ -122,8 +122,8 @@ except RoundsExhausted:
 | `checks_green(pr)` | CI on the pull request's head commit is green. | Failing checks, with the end of the job log for GitHub Actions. |
 | `merged(pr)` | The pull request is merged. | New reviews and comments, and failing checks. |
 
-`command` is in `fledge.checks`; `checks_green` and `merged` are in
-`fledge.github`. Closing the pull request without merging cancels a run
+`command` is in `fledge.builtin.checks`; `checks_green` and `merged` are in
+`fledge.builtin.github`. Closing the pull request without merging cancels a run
 waiting on either of them.
 
 A test gate and an agent review before the pull request is opened:

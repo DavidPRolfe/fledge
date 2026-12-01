@@ -14,6 +14,16 @@ class Comment:
     body: str
 
 
+@dataclass(frozen=True)
+class Source:
+    """What kind of thing a trigger's work items are, as the web view names them."""
+
+    kind: str
+    """A stable id, such as "github.issue"."""
+    label: str
+    """What a person calls one, such as "GitHub issue"."""
+
+
 class TriggerCheckError(RuntimeError):
     """The trigger cannot do its job, e.g. its credentials lack a permission."""
 
@@ -33,10 +43,6 @@ class Trigger(Protocol):
         """Work that currently qualifies. Returning an item again is harmless."""
         ...
 
-    def fetch(self, ref: str) -> WorkItem:
-        """One specific item, for a manual launch."""
-        ...
-
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
         """Human comments on the item made after `since`."""
         ...
@@ -48,6 +54,9 @@ class TriggerSpec(Protocol):
     Declaring one must not do I/O or read secrets: workflow modules are also
     imported in step containers, which never start the trigger.
     """
+
+    @property
+    def source(self) -> Source: ...
 
     def start(self) -> Trigger:
         """Build the live trigger. Called once, in the control plane."""

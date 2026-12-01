@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from fledge.builtin.github.api import MissingTokenError
+from fledge.builtin.triggers.github import GitHubIssuesTrigger
 from fledge.core import WorkItem
-from fledge.github.api import MissingTokenError
-from fledge.github.issues import GitHubIssuesTrigger
 from fledge.triggers import Comment, Trigger, TriggerCheckError
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -81,6 +81,7 @@ def test_poll_filters_by_label_excludes_prs_and_follows_pages() -> None:
             body="text",
             url="https://github.com/acme/widgets/issues/1",
             repo_url="https://github.com/acme/widgets.git",
+            ref="acme/widgets#1",
         ),
         WorkItem(
             external_id="3",
@@ -88,6 +89,7 @@ def test_poll_filters_by_label_excludes_prs_and_follows_pages() -> None:
             body="",
             url="https://github.com/acme/widgets/issues/3",
             repo_url="https://github.com/acme/widgets.git",
+            ref="acme/widgets#3",
         ),
     ]
     first = requests[0]
@@ -96,42 +98,6 @@ def test_poll_filters_by_label_excludes_prs_and_follows_pages() -> None:
     assert first.url.params["state"] == "open"
     assert first.headers["Authorization"] == "Bearer test-token"
     assert str(requests[1].url) == next_url
-
-
-def test_fetch_returns_issue() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/repos/acme/widgets/issues/7"
-        return httpx.Response(200, json=issue(7))
-
-    item = make_trigger(handler).fetch("7")
-
-    assert item.external_id == "7"
-    assert item.url == "https://github.com/acme/widgets/issues/7"
-
-
-def test_fetch_rejects_pull_request() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=issue(7, pr=True))
-
-    with pytest.raises(ValueError, match="pull request"):
-        make_trigger(handler).fetch("7")
-
-
-def test_fetch_missing_issue_is_value_error() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"message": "Not Found"})
-
-    with pytest.raises(ValueError, match="not found"):
-        make_trigger(handler).fetch("7")
-
-
-@pytest.mark.parametrize("ref", ["abc", "#7", "-1", ""])
-def test_fetch_rejects_non_number_without_request(ref: str) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("no request expected")
-
-    with pytest.raises(ValueError, match="issue number"):
-        make_trigger(handler).fetch(ref)
 
 
 def test_poll_guidance_filters_by_creation_time_and_bots() -> None:

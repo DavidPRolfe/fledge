@@ -8,6 +8,7 @@ import pytest
 from pydantic import JsonValue
 
 from fledge import engine
+from fledge.builtin.triggers import GitHubIssues
 from fledge.control.store import CallRow, CallStatus
 from fledge.core import Run, Sandbox, Service, StepContext, WorkItem
 from fledge.engine import (
@@ -23,7 +24,6 @@ from fledge.engine import (
     step,
     workflow,
 )
-from fledge.github import GitHubIssues
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(

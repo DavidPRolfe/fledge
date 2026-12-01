@@ -73,7 +73,7 @@ HTMX_INTEGRITY = (
 )
 
 # By default htmx ignores the body of 4xx responses. Swapping them lets the
-# page routes answer a bad form with a 422 whose body is the message to show.
+# page routes answer a refused action with a 4xx whose body is the message to show.
 _HTMX_CONFIG = json.dumps(
     {
         "responseHandling": [
@@ -171,10 +171,26 @@ def _result_text(result: JsonValue) -> str:
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
+def _is_web_url(value: str) -> bool:
+    return value.lower().startswith(("http://", "https://"))
+
+
 def _link_or_text(value: JsonValue) -> Node:
-    if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
+    if isinstance(value, str) and _is_web_url(value):
         return a(href=value)[value]
     return _result_text(value)
+
+
+def _source(run: RunOut) -> Element:
+    """Where the run's work came from: the trigger's label, the item's ref and a link."""
+    parts = [span(".source-kind")[run.source_label]]
+    if run.ref is not None:
+        parts.append(span(".source-ref", title=run.ref)[run.ref])
+    # Triggers are operator code, so a URL with another scheme is shown as
+    # nothing rather than trusted as a link.
+    if run.url is not None and _is_web_url(run.url):
+        return a(".source", href=run.url)[parts]
+    return span(".source")[parts]
 
 
 def _full_time(value: datetime) -> str:
@@ -267,16 +283,6 @@ def _run_link(run: RunOut) -> Element:
     return a(".ellip", href=f"/runs/{run.id}", title=run.title)[run.title]
 
 
-def _launch_form(workflows: Sequence[str], selected: str | None = None) -> Element:
-    return form("#launch", hx_post="/runs", hx_target="#launch-error")[
-        select(name="workflow", required=True, aria_label="Workflow")[
-            (option(value=name, selected=name == selected)[name] for name in workflows)
-        ],
-        input_(name="ref", placeholder="ticket ref", required=True),
-        button(type="submit")["Launch run"],
-    ]
-
-
 def _active_counts(items: Sequence[RunItem]) -> str:
     running = sum(item.run.status == "running" for item in items)
     queued = len(items) - running
@@ -306,11 +312,9 @@ def _workflow_card(name: str, items: Sequence[RunItem]) -> Element:
 
 
 def workflows_page(
-    workflows: Sequence[str],
-    active: Sequence[RunItem],
-    last_run: Mapping[str, datetime],
+    active: Sequence[RunItem], last_run: Mapping[str, datetime]
 ) -> Element:
-    by_workflow: dict[str, list[RunItem]] = {name: [] for name in workflows}
+    by_workflow: dict[str, list[RunItem]] = {name: [] for name in last_run}
     for item in active:
         by_workflow.setdefault(item.run.workflow, []).append(item)
     busy = sorted(
@@ -321,8 +325,9 @@ def workflows_page(
     return _page(
         "fledge",
         [
-            div(".page-head")[h1["Workflows"], _launch_form(workflows)],
-            p("#launch-error.error"),
+            h1["Workflows"],
+            not last_run
+            and p(".muted")["No runs yet. Runs appear here when a trigger starts one."],
             busy
             and [
                 h2["In progress"],
@@ -338,11 +343,7 @@ def workflows_page(
                         li[
                             a(href=f"/workflows/{name}")[
                                 span(".mono")[name],
-                                span(".muted")[
-                                    "never run"
-                                    if name not in last_run
-                                    else ["last run ", _time(last_run[name])]
-                                ],
+                                span(".muted")["last run ", _time(last_run[name])],
                             ]
                         ]
                         for name in idle
@@ -372,7 +373,6 @@ def _pager(runs: RunList, path: str, query: Mapping[str, str]) -> Element:
 
 def workflow_page(
     name: str,
-    workflows: Sequence[str],
     active: Sequence[RunItem],
     *,
     show_all: bool,
@@ -386,10 +386,7 @@ def workflow_page(
             nav(".breadcrumb.mono", aria_label="Breadcrumb")[
                 a(href="/")["Workflows"], f" / {name}"
             ],
-            div(".page-head")[
-                h1(".workflow-title")[name], _launch_form(workflows, name)
-            ],
-            p("#launch-error.error"),
+            h1(".workflow-title")[name],
             h2["In progress ", span(".muted")[str(len(active))]],
             div(".card.flush")[
                 table(".run-table")[
@@ -400,7 +397,9 @@ def workflow_page(
                         [
                             tr[
                                 td[_pill(item.run.status)],
-                                td(".title-cell")[_run_link(item.run)],
+                                td(".title-cell")[
+                                    _run_link(item.run), _source(item.run)
+                                ],
                                 td(".mono")[_step(item)],
                                 td(".mono")[_time(item.run.created_at)],
                             ]
@@ -426,7 +425,9 @@ def workflow_page(
                         [
                             tr[
                                 td[_pill(item.run.status)],
-                                td(".title-cell")[_run_link(item.run)],
+                                td(".title-cell")[
+                                    _run_link(item.run), _source(item.run)
+                                ],
                                 td(".mono")[_time(item.run.finished_at)],
                                 td(".mono")[
                                     _duration(item.run.started_at, item.run.finished_at)
@@ -508,7 +509,9 @@ def runs_page(
                         [
                             tr[
                                 td[_pill(item.run.status)],
-                                td(".title-cell")[_run_link(item.run)],
+                                td(".title-cell")[
+                                    _run_link(item.run), _source(item.run)
+                                ],
                                 td(".mono")[item.run.workflow],
                                 td(".mono")[_step(item)],
                                 td(".mono")[_time(item.run.created_at)],
@@ -564,8 +567,6 @@ def _run_status(run: RunOut, view: _View) -> Element:
         trigger = f"every {_POLL_SECONDS}s, {trigger}"
     facts: dict[str, Node] = {
         "workflow": run.workflow,
-        "origin": run.origin,
-        "ref": run.external_id,
         "created": _time(run.created_at),
         "started": _time(run.started_at),
         "finished": _time(run.finished_at),
@@ -591,7 +592,6 @@ def _run_status(run: RunOut, view: _View) -> Element:
                 ],
             ],
             (div[dt[label], dd(".mono")[value]] for label, value in facts.items()),
-            div[dt["ticket"], dd[_link_or_text(run.url)]],
             div[
                 button(
                     class_="danger",
@@ -812,6 +812,7 @@ def run_page(
         f"{run.title} - fledge",
         [
             h1[run.title],
+            p(".run-source")[_source(run)],
             _run_status(run, view),
             p("#cancel-message.error"),
             div(".run-grid")[

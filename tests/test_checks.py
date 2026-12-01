@@ -9,6 +9,8 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from fledge import engine
+from fledge.builtin.checks import command
+from fledge.builtin.triggers import GitHubIssues
 from fledge.checks import (
     Feedback,
     FeedbackItem,
@@ -19,7 +21,6 @@ from fledge.checks import (
     Verdict,
     WaitContext,
     check,
-    command,
     guidance_verdict,
     render_feedback,
     until,
@@ -38,7 +39,6 @@ from fledge.engine import (
     step,
     workflow,
 )
-from fledge.github import GitHubIssues
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(
@@ -458,5 +458,5 @@ def test_command_within_a_sandbox_records_the_sandbox(tmp_path: Path) -> None:
 
     assert isinstance(outcome, engine.Suspended)
     assert outcome.call.sandbox == sandbox
-    assert outcome.call.function == "fledge.checks:command"
+    assert outcome.call.function == "fledge.builtin.checks.command:command"
     assert outcome.call.args["argv"] == ["make"]

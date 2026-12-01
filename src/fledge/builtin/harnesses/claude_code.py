@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, JsonValue
 
-from fledge.harnesses.base import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, run_cli
 
 _SUMMARY_KEYS = ("command", "file_path", "pattern", "url", "description")
 

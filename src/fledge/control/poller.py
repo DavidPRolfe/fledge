@@ -43,7 +43,7 @@ class Poller:
         self, name: str, binding: TriggerBinding, runs: list[RunRow]
     ) -> None:
         for item in await asyncio.to_thread(binding.trigger.poll):
-            run = await self._store.create_polled_run(binding.workflow, item)
+            run = await self._store.create_run(binding.workflow, binding.source, item)
             if run is not None:
                 logger.info("created run %s for %s %r", run.id, name, item.external_id)
         for run in runs:

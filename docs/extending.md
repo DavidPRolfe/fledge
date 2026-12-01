@@ -126,7 +126,7 @@ other than Claude Code or Codex.
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fledge.harnesses.base import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, run_cli
 
 
 @dataclass(frozen=True)
@@ -182,7 +182,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from fledge import WorkItem
-from fledge.triggers import Comment
+from fledge.triggers import Comment, Source
 
 
 class TrackerTrigger:
@@ -192,14 +192,18 @@ class TrackerTrigger:
 
     def poll(self) -> list[WorkItem]: ...
 
-    def fetch(self, ref: str) -> WorkItem: ...
-
-    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]: ...
+    def poll_guidance(
+        self, item_external_id: str, since: datetime
+    ) -> list[Comment]: ...
 
 
 @dataclass(frozen=True)
 class Tracker:
     project: str
+
+    @property
+    def source(self) -> Source:
+        return Source(kind="acme.tracker", label="Tracker ticket")
 
     def start(self) -> TrackerTrigger:
         return TrackerTrigger(self.project, os.environ["TRACKER_TOKEN"])
@@ -212,13 +216,15 @@ def tracker_tickets(run: Run) -> None: ...
 
 | Method | What it does |
 | --- | --- |
+| `source` | Names what the trigger's items are. The runs list shows `label` next to each run; `kind` is a stable id. |
 | `start()` | Builds the trigger when fledge starts. Read credentials here. |
 | `check()` | Verifies credentials and access at startup. Raise `TriggerCheckError` with the reason if something is wrong. |
 | `poll()` | Returns every item that currently qualifies. Fledge starts one run per `external_id`, so return the full list each time. |
-| `fetch(ref)` | Returns one item, for a manual launch. |
 | `poll_guidance(id, since)` | Returns comments people made on the item after `since`. They are delivered to the agent as guidance. |
 
-Set `WorkItem.repo_url` to the repository the workflow should clone.
+Set `WorkItem.repo_url` to the repository the workflow should clone. Set
+`ref` to the short handle people use for the item, such as `API-142`, and
+`url` to its page. Both are shown on the run and are optional.
 
 ## Custom image
 

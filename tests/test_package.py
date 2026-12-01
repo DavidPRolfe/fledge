@@ -6,7 +6,9 @@ import fledge
 _LOADED_CONTROL_MODULES = """\
 import sys
 
-import fledge, fledge.cli, fledge.executor, fledge.github, fledge.harnesses
+import fledge, fledge.cli, fledge.executor
+import fledge.builtin.checks, fledge.builtin.github, fledge.builtin.harnesses
+import fledge.builtin.triggers
 
 print(*sorted(name for name in sys.modules if name.startswith("fledge.control")))
 """
