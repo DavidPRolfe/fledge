@@ -192,9 +192,9 @@ class TrackerTrigger:
 
     def poll(self) -> list[WorkItem]: ...
 
-    def fetch(self, ref: str) -> WorkItem: ...
-
-    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]: ...
+    def poll_guidance(
+        self, item_external_id: str, since: datetime
+    ) -> list[Comment]: ...
 
 
 @dataclass(frozen=True)
@@ -215,7 +215,6 @@ def tracker_tickets(run: Run) -> None: ...
 | `start()` | Builds the trigger when fledge starts. Read credentials here. |
 | `check()` | Verifies credentials and access at startup. Raise `TriggerCheckError` with the reason if something is wrong. |
 | `poll()` | Returns every item that currently qualifies. Fledge starts one run per `external_id`, so return the full list each time. |
-| `fetch(ref)` | Returns one item, for a manual launch. |
 | `poll_guidance(id, since)` | Returns comments people made on the item after `since`. They are delivered to the agent as guidance. |
 
 Set `WorkItem.repo_url` to the repository the workflow should clone.

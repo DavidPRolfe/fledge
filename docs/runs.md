@@ -8,19 +8,10 @@ nav_order: 4
 A run is one execution of a workflow for one ticket. The web view at
 <http://localhost:8000> lists runs and shows each one in detail.
 
-## Launch a run
+## Start a run
 
 Label an issue and the trigger picks it up on its next poll, every 30 seconds
 by default. Each issue gets one run per workflow.
-
-To launch a run yourself, for any issue with or without the label, use the
-launch box in the web view or the CLI:
-
-```bash
-uv run fledge submit --workflow tickets 12 14 15
-```
-
-Use this to run an issue again.
 
 ## Follow a run
 

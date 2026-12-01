@@ -1,6 +1,5 @@
 from collections.abc import AsyncIterator
-from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -8,11 +7,9 @@ from pydantic import JsonValue, TypeAdapter
 
 from fledge import engine
 from fledge.agents import Review, run_turn
-from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import CallRow, RunRow, Store, WorkflowRef, hash_token
 from fledge.control.web.app import create_app
 from fledge.core import WorkItem
-from fledge.triggers import Comment
 
 pytestmark = pytest.mark.anyio
 
@@ -31,25 +28,6 @@ def work_item(external_id: str, title: str = "Fix the thing") -> WorkItem:
     )
 
 
-class FakeTrigger:
-    def __init__(self, items: dict[str, WorkItem]) -> None:
-        self.items = items
-
-    def check(self) -> None:
-        pass
-
-    def poll(self) -> list[WorkItem]:
-        return list(self.items.values())
-
-    def fetch(self, ref: str) -> WorkItem:
-        if ref not in self.items:
-            raise ValueError(f"no issue {ref}")
-        return self.items[ref]
-
-    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
-        return []
-
-
 @pytest.fixture
 async def store(database_url: str) -> AsyncIterator[Store]:
     async with Store(database_url) as store:
@@ -59,15 +37,18 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    trigger = FakeTrigger({"7": work_item("7"), "8": work_item("8", UNTRUSTED_TITLE)})
-    app = create_app(store, {"ticket_to_pr": TriggerBinding(trigger, TICKET_TO_PR)})
+    app = create_app(store)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 
-async def make_run(store: Store, title: str = "Fix the thing") -> RunRow:
-    return await store.create_manual_run(TICKET_TO_PR, work_item("1", title))
+async def make_run(
+    store: Store, title: str = "Fix the thing", external_id: str = "1"
+) -> RunRow:
+    run = await store.create_run(TICKET_TO_PR, work_item(external_id, title))
+    assert run is not None
+    return run
 
 
 async def make_step(
@@ -123,42 +104,9 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_launch_creates_manual_run(
-    client: httpx.AsyncClient, store: Store
-) -> None:
-    response = await client.post(
-        "/api/runs", json={"workflow": "ticket_to_pr", "ref": "7"}
-    )
-    assert response.status_code == 201
-    body = response.json()
-    assert body["origin"] == "manual"
-    assert body["workflow"] == "ticket_to_pr"
-    assert body["external_id"] == "7"
-    assert body["status"] == "pending"
-    run = await store.get_run(UUID(body["id"]))
-    assert run is not None
-    assert run.work == work_item("7")
-
-
-@pytest.mark.parametrize(
-    ("payload", "detail"),
-    [
-        ({"workflow": "nope", "ref": "7"}, "unknown workflow 'nope'"),
-        ({"workflow": "ticket_to_pr", "ref": "99"}, "no issue 99"),
-    ],
-)
-async def test_launch_rejects_unknown_workflow_or_ref(
-    client: httpx.AsyncClient, store: Store, payload: dict[str, str], detail: str
-) -> None:
-    response = await client.post("/api/runs", json=payload)
-    assert response.status_code == 422
-    assert response.json()["detail"] == detail
-    assert await store.list_runs() == []
-
-
 async def test_list_runs_newest_first(client: httpx.AsyncClient, store: Store) -> None:
-    first = await make_run(store)
-    second = await make_run(store)
+    first = await make_run(store, external_id="1")
+    second = await make_run(store, external_id="2")
     response = await client.get("/api/runs")
     assert response.status_code == 200
     assert [run["id"] for run in response.json()] == [str(second.id), str(first.id)]
@@ -432,7 +380,7 @@ async def test_index_page_lists_runs_escaped(
     assert f'href="/runs/{run.id}"' in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert UNTRUSTED_TITLE not in html
-    assert '<option value="ticket_to_pr">ticket_to_pr</option>' in html
+    assert "<form" not in html
 
 
 async def test_run_page_renders_calls_and_guidance(
@@ -480,33 +428,6 @@ async def test_run_page_hides_cancel_for_finished_run(
     await store.finish_run(run.id, "succeeded")
     response = await client.get(f"/runs/{run.id}")
     assert 'id="cancel" type="button" hidden>' in response.text
-
-
-async def test_launch_form_redirects_to_the_new_run(
-    client: httpx.AsyncClient, store: Store
-) -> None:
-    response = await client.post("/runs", data={"workflow": "ticket_to_pr", "ref": "7"})
-    assert response.status_code == 201
-    [run] = await store.list_runs()
-    assert response.headers["HX-Redirect"] == f"/runs/{run.id}"
-
-
-@pytest.mark.parametrize(
-    ("form", "message"),
-    [
-        ({"workflow": "ticket_to_pr", "ref": "99"}, "no issue 99"),
-        ({"workflow": "nope", "ref": "7"}, "unknown workflow 'nope'"),
-        ({"workflow": "ticket_to_pr"}, "ref: Field required"),
-    ],
-)
-async def test_launch_form_error_is_html_to_show(
-    client: httpx.AsyncClient, store: Store, form: dict[str, str], message: str
-) -> None:
-    response = await client.post("/runs", data=form)
-    assert response.status_code == 422
-    assert response.headers["content-type"].startswith("text/html")
-    assert response.text == message
-    assert await store.list_runs() == []
 
 
 async def test_cancel_button_requests_cancel_then_reports_finished(

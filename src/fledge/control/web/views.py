@@ -21,7 +21,6 @@ from htpy import (
     div,
     dl,
     dt,
-    form,
     fragment,
     h1,
     h2,
@@ -35,11 +34,9 @@ from htpy import (
     meta,
     nav,
     ol,
-    option,
     p,
     script,
     section,
-    select,
     span,
     summary,
     table,
@@ -51,7 +48,6 @@ from htpy import (
     tr,
     ul,
 )
-from htpy import input as input_
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from fledge import engine
@@ -71,7 +67,7 @@ HTMX_INTEGRITY = (
 )
 
 # By default htmx ignores the body of 4xx responses. Swapping them lets the
-# page routes answer a bad form with a 422 whose body is the message to show.
+# page routes answer a refused action with a 4xx whose body is the message to show.
 _HTMX_CONFIG = json.dumps(
     {
         "responseHandling": [
@@ -217,13 +213,12 @@ def _page(page_title: str, content: Node) -> Element:
     ]
 
 
-def index_page(runs: Sequence[RunOut], workflows: Sequence[str]) -> Element:
+def index_page(runs: Sequence[RunOut]) -> Element:
     rows = [
         tr[
             td[a(href=f"/runs/{run.id}")[run.title]],
             td[_pill(run.status)],
             td(".mono")[run.workflow],
-            td(".mono")[run.origin],
             td(".mono")[run.external_id],
             td(".mono")[_time(run.created_at)],
             td(".mono")[_duration(run.started_at, run.finished_at)],
@@ -233,17 +228,7 @@ def index_page(runs: Sequence[RunOut], workflows: Sequence[str]) -> Element:
     return _page(
         "fledge",
         [
-            div(".page-head")[
-                h1["Runs ", span(".muted")[str(len(runs))]],
-                form("#launch", hx_post="/runs", hx_target="#launch-error")[
-                    select(name="workflow", required=True)[
-                        (option(value=name)[name] for name in workflows)
-                    ],
-                    input_(name="ref", placeholder="ticket ref", required=True),
-                    button(type="submit")["Launch run"],
-                ],
-            ],
-            p("#launch-error.error"),
+            h1["Runs ", span(".muted")[str(len(runs))]],
             div(".card.flush")[
                 table[
                     thead[
@@ -251,13 +236,12 @@ def index_page(runs: Sequence[RunOut], workflows: Sequence[str]) -> Element:
                             th["Title"],
                             th["Status"],
                             th["Workflow"],
-                            th["Origin"],
                             th["Ref"],
                             th["Created"],
                             th["Duration"],
                         ]
                     ],
-                    tbody[rows or tr[td(".muted", colspan="7")["No runs yet."]]],
+                    tbody[rows or tr[td(".muted", colspan="6")["No runs yet."]]],
                 ],
             ],
         ],
@@ -296,7 +280,6 @@ def _run_status(run: RunOut, view: _View) -> Element:
         trigger = f"every {_POLL_SECONDS}s, {trigger}"
     facts: dict[str, Node] = {
         "workflow": run.workflow,
-        "origin": run.origin,
         "ref": run.external_id,
         "created": _time(run.created_at),
         "started": _time(run.started_at),

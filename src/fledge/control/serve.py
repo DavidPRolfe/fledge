@@ -36,7 +36,7 @@ async def _serve(config: Settings, database_url: str, host: str, port: int) -> N
     )
     async with Store(database_url) as store:
         await store.save_snapshot(snapshot.hash, snapshot.files)
-        app = create_app(store, bindings)
+        app = create_app(store)
         loader = SnapshotLoader(store)
         orchestrator = Orchestrator(
             store,

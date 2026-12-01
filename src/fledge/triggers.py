@@ -33,10 +33,6 @@ class Trigger(Protocol):
         """Work that currently qualifies. Returning an item again is harmless."""
         ...
 
-    def fetch(self, ref: str) -> WorkItem:
-        """One specific item, for a manual launch."""
-        ...
-
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
         """Human comments on the item made after `since`."""
         ...

@@ -91,4 +91,4 @@ request when you are happy with it, and the run completes.
   change.
 - [Workflows](workflows.md) shows how to add a reviewer agent, a test gate or
   a database for the agent to use.
-- [Runs](runs.md) covers launching, steering and cancelling.
+- [Runs](runs.md) covers starting, steering and cancelling.
