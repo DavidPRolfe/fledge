@@ -9,6 +9,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from fledge import engine
 from fledge.agents import Agent, Review, run_turn
+from fledge.builtin.triggers import GitHubIssues
 from fledge.checks import Feedback, FeedbackItem, until
 from fledge.control.store import CallRow
 from fledge.core import Repo, Run, Sandbox, WorkItem
@@ -21,8 +22,7 @@ from fledge.engine import (
     Workflow,
     workflow,
 )
-from fledge.github import GitHubIssues
-from fledge.harnesses.base import Turn, TurnResult
+from fledge.harnesses import Turn, TurnResult
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(

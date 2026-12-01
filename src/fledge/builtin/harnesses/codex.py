@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 
-from fledge.harnesses.base import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, run_cli
 
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 

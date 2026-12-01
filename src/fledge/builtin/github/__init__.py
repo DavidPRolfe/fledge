@@ -1,7 +1,6 @@
-"""GitHub: the issues trigger and pull requests."""
+"""GitHub pull requests, and the API client the GitHub trigger shares."""
 
-from fledge.github.issues import GitHubIssues
-from fledge.github.pulls import (
+from fledge.builtin.github.pulls import (
     PullRequest,
     checks_green,
     mark_ready,
@@ -11,7 +10,6 @@ from fledge.github.pulls import (
 )
 
 __all__ = [
-    "GitHubIssues",
     "PullRequest",
     "checks_green",
     "mark_ready",

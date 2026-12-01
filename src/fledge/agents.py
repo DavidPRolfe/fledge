@@ -18,7 +18,7 @@ from fledge.checks import (
 from fledge.core import NO_SANDBOX, Repo, Sandbox, StepContext
 from fledge.engine import step
 from fledge.git import prepare_agent_git
-from fledge.harnesses.base import Harness, Turn
+from fledge.harnesses import Harness, Turn
 
 
 @dataclass(frozen=True)

@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 
 from fledge import Agent, engine
+from fledge.builtin.github.api import MissingTokenError
+from fledge.builtin.harnesses import ClaudeCode
+from fledge.builtin.triggers import GitHubIssues
 from fledge.control.snapshots import SnapshotLoader, start_triggers
 from fledge.control.store import Store, WorkflowRef
-from fledge.github import GitHubIssues
-from fledge.github.api import MissingTokenError
-from fledge.harnesses import ClaudeCode
 from fledge.scaffold import write_github_workflow
 from fledge.triggers import Source, Trigger
 from fledge.workflows import load_workflows, read_snapshot, snapshot_hash
@@ -42,9 +42,6 @@ class FakeTrigger:
 
     def poll(self):
         return []
-
-    def fetch(self, ref):
-        raise ValueError(ref)
 
     def poll_guidance(self, item_external_id, since):
         return []

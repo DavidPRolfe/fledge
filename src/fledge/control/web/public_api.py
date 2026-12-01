@@ -1,17 +1,13 @@
 """The public API used by the web view and the CLI. Unauthenticated in the MVP."""
 
-import asyncio
-from collections.abc import Mapping
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import Store
 from fledge.control.web.schemas import (
     EventOut,
-    LaunchIn,
     RunDetail,
     RunOut,
     existing_run,
@@ -19,26 +15,7 @@ from fledge.control.web.schemas import (
 )
 
 
-async def launch_run(
-    store: Store, workflows: Mapping[str, TriggerBinding], body: LaunchIn
-) -> RunOut:
-    # An unknown workflow name is a bad request body, like a bad ref, so both
-    # are 422 rather than 404.
-    binding = workflows.get(body.workflow)
-    if binding is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"unknown workflow {body.workflow!r}",
-        )
-    try:
-        work = await asyncio.to_thread(binding.trigger.fetch, body.ref)
-    except ValueError as err:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
-    run = await store.create_manual_run(binding.workflow, binding.source, work)
-    return RunOut.model_validate(run)
-
-
-def public_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRouter:
+def public_routes(store: Store) -> APIRouter:
     router = APIRouter(prefix="/api")
 
     @router.get("/runs")
@@ -56,10 +33,6 @@ def public_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIR
         await existing_run(store, run_id)
         events = await store.list_events(run_id, after=after)
         return [EventOut.model_validate(event) for event in events]
-
-    @router.post("/runs", status_code=status.HTTP_201_CREATED)
-    async def launch(body: LaunchIn) -> RunOut:
-        return await launch_run(store, workflows, body)
 
     @router.post("/runs/{run_id}/cancel")
     async def cancel(run_id: UUID) -> RunOut:

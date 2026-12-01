@@ -11,7 +11,6 @@ from fledge.control.store import (
     EventKind,
     Guidance,
     GuidanceSource,
-    RunOrigin,
     RunRow,
     RunStatus,
     Store,
@@ -24,7 +23,6 @@ class RunOut(BaseModel):
 
     id: UUID
     external_id: str
-    origin: RunOrigin
     workflow: str
     title: str
     body: str
@@ -81,11 +79,6 @@ class EventOut(BaseModel):
     at: datetime
     kind: EventKind
     message: str
-
-
-class LaunchIn(BaseModel):
-    workflow: str
-    ref: str
 
 
 def guidance_out(guidance: Guidance) -> GuidanceOut:

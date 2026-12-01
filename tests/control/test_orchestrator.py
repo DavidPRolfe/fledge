@@ -204,9 +204,11 @@ async def make_run(
         url=f"https://example.test/{external_id}",
         repo_url="https://example.test/repo.git",
     )
-    return await store.create_manual_run(
+    run = await store.create_run(
         WorkflowRef(workflow.name, SNAPSHOT_HASH), _NoTrigger.source, work
     )
+    assert run is not None
+    return run
 
 
 async def get_run(store: Store, run: RunRow) -> RunRow:

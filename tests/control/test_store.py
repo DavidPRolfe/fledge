@@ -46,7 +46,9 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 
 async def make_run(store: Store, external_id: str = "42") -> RunRow:
-    return await store.create_manual_run(TICKET_TO_PR, ISSUES, work_item(external_id))
+    run = await store.create_run(TICKET_TO_PR, ISSUES, work_item(external_id))
+    assert run is not None
+    return run
 
 
 async def test_snapshot_is_stored_once_per_hash(store: Store) -> None:
@@ -68,40 +70,33 @@ async def test_run_records_its_workflow_and_snapshot(store: Store) -> None:
 
 async def test_run_records_its_source_and_optional_ref_and_url(store: Store) -> None:
     item = replace(work_item(), ref="acme/api#42")
-    linked = await store.create_manual_run(TICKET_TO_PR, ISSUES, item)
-    bare = await store.create_manual_run(
-        TICKET_TO_PR, ISSUES, replace(item, url=None, ref=None)
-    )
+    bare_item = replace(work_item("43"), url=None, ref=None)
+    linked = await store.create_run(TICKET_TO_PR, ISSUES, item)
+    bare = await store.create_run(TICKET_TO_PR, ISSUES, bare_item)
 
+    assert linked is not None
+    assert bare is not None
     assert (linked.source_kind, linked.source_label) == ("test.issue", "Test issue")
     assert linked.work == item
-    assert bare.work == replace(item, url=None, ref=None)
+    assert bare.work == bare_item
 
 
 async def test_polled_run_is_created_once_per_item(store: Store) -> None:
-    first = await store.create_polled_run(TICKET_TO_PR, ISSUES, work_item("1"))
+    first = await store.create_run(TICKET_TO_PR, ISSUES, work_item("1"))
     assert first is not None
-    assert first.origin == "poll"
     assert first.status == "pending"
     assert first.work == work_item("1")
     assert await store.get_run(first.id) == first
 
-    assert await store.create_polled_run(TICKET_TO_PR, ISSUES, work_item("1")) is None
-    assert await store.create_polled_run(OTHER, ISSUES, work_item("1"))
-
-    manual = await make_run(store, "2")
-    assert manual.origin == "manual"
-    assert await make_run(store, "2") != manual
-    assert await store.create_polled_run(TICKET_TO_PR, ISSUES, work_item("2")) is None
+    assert await store.create_run(TICKET_TO_PR, ISSUES, work_item("1")) is None
+    assert await store.create_run(OTHER, ISSUES, work_item("1"))
 
 
 async def test_concurrent_polls_create_one_run(store: Store) -> None:
     created: list[RunRow | None] = []
 
     async def poll() -> None:
-        created.append(
-            await store.create_polled_run(TICKET_TO_PR, ISSUES, work_item("7"))
-        )
+        created.append(await store.create_run(TICKET_TO_PR, ISSUES, work_item("7")))
 
     async with anyio.create_task_group() as tg:
         for _ in range(8):

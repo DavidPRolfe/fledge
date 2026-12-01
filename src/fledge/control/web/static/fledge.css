@@ -47,7 +47,6 @@ h2, th, dt {
 h2 { margin: 20px 0 8px; }
 
 .mono { font-family: var(--mono); font-size: 12.5px; }
-.small { font-size: 13px; }
 .muted { color: var(--muted); }
 .error { color: var(--red); white-space: pre-wrap; }
 p.error:empty { display: none; }
@@ -60,7 +59,6 @@ p.error:empty { display: none; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; text-decoration: none; }
 main { padding-block: 24px 40px; }
 
-.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 /* Run page: agents, the chosen agent's thread, then calls, guidance and events.
    Columns wrap on narrow screens rather than squeezing the thread. */
 .run-grid { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin-top: 20px; }
@@ -89,8 +87,7 @@ tr:last-child td { border-bottom: 0; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 16px; margin: 0; }
 dd { margin: 0; overflow-wrap: anywhere; }
 
-form { display: flex; gap: 8px; flex-wrap: wrap; }
-input, select, textarea, button {
+button {
   font: inherit;
   font-size: 14px;
   padding: 5px 10px;
@@ -99,7 +96,6 @@ input, select, textarea, button {
   background: #fff;
   color: var(--ink);
 }
-textarea { flex: 1 1 100%; min-height: 3.2rem; }
 button { font-weight: 700; background: var(--cyan); box-shadow: 3px 3px 0 var(--ink); cursor: pointer; }
 button:active { translate: 3px 3px; box-shadow: none; }
 button[hidden] { display: none; }
@@ -172,4 +168,4 @@ button.danger { background: var(--tint-red); }
 .source-ref { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a.source:hover .source-ref { text-decoration: underline; }
 .run-title { display: block; font-weight: 700; text-decoration: none; margin-bottom: 2px; }
-.run-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: -4px 0 16px; }
+.run-source { margin: -4px 0 16px; }
