@@ -118,24 +118,6 @@ class GitHubIssuesTrigger:
             if issue.pull_request is None
         ]
 
-    def fetch(self, ref: str) -> WorkItem:
-        """The issue numbered `ref`, whatever its state or labels.
-
-        Raises ValueError if `ref` is not a plain issue number, names a pull
-        request, or GitHub has no such issue.
-        """
-        if not (ref.isascii() and ref.isdigit()):
-            raise ValueError(f"GitHub issue ref must be an issue number, got {ref!r}")
-        with self._client() as client:
-            response = client.get(f"/repos/{self._repo}/issues/{int(ref)}")
-        if response.status_code == httpx.codes.NOT_FOUND:
-            raise ValueError(f"issue {ref} not found in {self._repo}")
-        response.raise_for_status()
-        issue = _Issue.model_validate_json(response.content)
-        if issue.pull_request is not None:
-            raise ValueError(f"{self._repo}#{ref} is a pull request, not an issue")
-        return self._work_item(issue)
-
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
         """Comments created after `since` by accounts that are not bots.
 

@@ -36,9 +36,6 @@ class FakeTrigger:
     def poll(self) -> list[WorkItem]:
         return self.items
 
-    def fetch(self, ref: str) -> WorkItem:
-        return work_item(ref)
-
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
         self.guidance_calls.append((item_external_id, since))
         return self.comments.get(item_external_id, [])
@@ -75,8 +72,8 @@ async def test_items_become_runs_once(store: Store) -> None:
 
     runs = await store.list_runs()
     assert sorted(run.external_id for run in runs) == ["1", "2"]
-    assert {(run.workflow, run.snapshot_hash, run.origin) for run in runs} == {
-        ("ticket_to_pr", SNAPSHOT_HASH, "poll")
+    assert {(run.workflow, run.snapshot_hash) for run in runs} == {
+        ("ticket_to_pr", SNAPSHOT_HASH)
     }
 
 

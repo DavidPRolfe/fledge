@@ -60,7 +60,7 @@ flowchart LR
     containers[Step containers<br/>agents, steps, checks]
     db[(Postgres)]
 
-    you -- watch, launch, guide --> web
+    you -- watch, cancel --> web
     you -- review, merge --> github
     github -- issues, CI, reviews --> engine
     engine -- start --> containers

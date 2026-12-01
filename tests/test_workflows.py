@@ -41,9 +41,6 @@ class FakeTrigger:
     def poll(self):
         return []
 
-    def fetch(self, ref):
-        raise ValueError(ref)
-
     def poll_guidance(self, item_external_id, since):
         return []
 

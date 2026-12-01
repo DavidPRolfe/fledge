@@ -8,27 +8,22 @@ nav_order: 4
 A run is one execution of a workflow for one ticket. The web view at
 <http://localhost:8000> lists runs and shows each one in detail.
 
-## Launch a run
+## Start a run
 
 Label an issue and the trigger picks it up on its next poll, every 30 seconds
 by default. Each issue gets one run per workflow.
-
-To launch a run yourself, for any issue with or without the label, use the
-launch box in the web view or the CLI:
-
-```bash
-uv run fledge submit --workflow tickets 12 14 15
-```
-
-Use this to run an issue again.
 
 ## Follow a run
 
 The run page shows:
 
-- Every call the workflow has made, with its status and result.
-- A live event log of what the agent is doing.
-- Guidance you have sent and whether it has been delivered.
+- Every agent in the run, with the status of its latest call. An agent that
+  reviews shows whether it approved or asked for changes.
+- The chosen agent's calls as a conversation: the prompt it was given, what it
+  did, and its final message and review.
+- Every call the workflow has made, in order, with its status and result.
+- Guidance from issue comments and whether it has been delivered.
+- A live log of the run's other events.
 
 | Status | Meaning |
 | --- | --- |
@@ -40,10 +35,8 @@ The run page shows:
 
 ## Steer an agent
 
-Send guidance when you want to redirect an agent:
-
-- Type into the guidance box on the run page.
-- Comment on the issue.
+Comment on the issue when you want to redirect an agent. The comment reaches
+the agent as guidance.
 
 The agent receives guidance when its current turn ends, and continues in the
 same session. If the run is waiting on CI or review, the guidance is handed to
@@ -55,7 +48,7 @@ and conversation comments all reach the agent as feedback while the run is in
 
 Comments made by the account that owns `GITHUB_TOKEN` are skipped on the pull
 request, so that the agent does not react to its own comments. If the token is
-yours, steer through the issue or the guidance box.
+yours, steer through the issue.
 
 ## Cancel a run
 

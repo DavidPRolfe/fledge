@@ -1,18 +1,16 @@
 """Response and request bodies of the public API, and how they are read from the store."""
 
 from datetime import datetime
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from pydantic import BaseModel, ConfigDict, JsonValue, StringConstraints
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from fledge.control.store import (
     CallStatus,
     EventKind,
     Guidance,
     GuidanceSource,
-    RunOrigin,
     RunRow,
     RunStatus,
     Store,
@@ -25,7 +23,6 @@ class RunOut(BaseModel):
 
     id: UUID
     external_id: str
-    origin: RunOrigin
     workflow: str
     title: str
     body: str
@@ -46,6 +43,8 @@ class CallOut(BaseModel):
     position: int
     kind: CallKind
     name: str
+    function: str
+    args: dict[str, JsonValue]
     status: CallStatus
     result: JsonValue
     error: str | None
@@ -77,15 +76,6 @@ class EventOut(BaseModel):
     at: datetime
     kind: EventKind
     message: str
-
-
-class LaunchIn(BaseModel):
-    workflow: str
-    ref: str
-
-
-class GuidanceIn(BaseModel):
-    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 def guidance_out(guidance: Guidance) -> GuidanceOut:

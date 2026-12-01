@@ -1,16 +1,15 @@
 from collections.abc import AsyncIterator
-from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
-from fledge.control.snapshots import TriggerBinding
+from fledge import engine
+from fledge.agents import Review, run_turn
 from fledge.control.store import CallRow, RunRow, Store, WorkflowRef, hash_token
 from fledge.control.web.app import create_app
 from fledge.core import WorkItem
-from fledge.triggers import Comment
 
 pytestmark = pytest.mark.anyio
 
@@ -29,25 +28,6 @@ def work_item(external_id: str, title: str = "Fix the thing") -> WorkItem:
     )
 
 
-class FakeTrigger:
-    def __init__(self, items: dict[str, WorkItem]) -> None:
-        self.items = items
-
-    def check(self) -> None:
-        pass
-
-    def poll(self) -> list[WorkItem]:
-        return list(self.items.values())
-
-    def fetch(self, ref: str) -> WorkItem:
-        if ref not in self.items:
-            raise ValueError(f"no issue {ref}")
-        return self.items[ref]
-
-    def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
-        return []
-
-
 @pytest.fixture
 async def store(database_url: str) -> AsyncIterator[Store]:
     async with Store(database_url) as store:
@@ -57,15 +37,18 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    trigger = FakeTrigger({"7": work_item("7"), "8": work_item("8", UNTRUSTED_TITLE)})
-    app = create_app(store, {"ticket_to_pr": TriggerBinding(trigger, TICKET_TO_PR)})
+    app = create_app(store)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 
-async def make_run(store: Store, title: str = "Fix the thing") -> RunRow:
-    return await store.create_manual_run(TICKET_TO_PR, work_item("1", title))
+async def make_run(
+    store: Store, title: str = "Fix the thing", external_id: str = "1"
+) -> RunRow:
+    run = await store.create_run(TICKET_TO_PR, work_item(external_id, title))
+    assert run is not None
+    return run
 
 
 async def make_step(
@@ -88,46 +71,42 @@ async def make_step(
     return step, token
 
 
+async def make_turn(
+    store: Store,
+    run: RunRow,
+    agent: str,
+    prompt: str,
+    *,
+    review: bool = False,
+) -> CallRow:
+    """The run's next call, recorded the way `Agent.prompt` records one."""
+    return await store.create_call(
+        run.id,
+        len(await store.list_journal(run.id)),
+        kind="step",
+        name=agent,
+        function=engine.ref(run_turn.fn),
+        args={
+            "agent": {
+                "name": agent,
+                "harness_type": "fledge.builtin.harnesses.claude_code:ClaudeCode",
+                "harness": {},
+            },
+            "prompt": prompt,
+            "repo": {"path": "/workspace/repo"},
+            "schema": TypeAdapter(Review).json_schema() if review else None,
+        },
+        token_hash=hash_token(f"token-{uuid4()}"),
+    )
+
+
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_launch_creates_manual_run(
-    client: httpx.AsyncClient, store: Store
-) -> None:
-    response = await client.post(
-        "/api/runs", json={"workflow": "ticket_to_pr", "ref": "7"}
-    )
-    assert response.status_code == 201
-    body = response.json()
-    assert body["origin"] == "manual"
-    assert body["workflow"] == "ticket_to_pr"
-    assert body["external_id"] == "7"
-    assert body["status"] == "pending"
-    run = await store.get_run(UUID(body["id"]))
-    assert run is not None
-    assert run.work == work_item("7")
-
-
-@pytest.mark.parametrize(
-    ("payload", "detail"),
-    [
-        ({"workflow": "nope", "ref": "7"}, "unknown workflow 'nope'"),
-        ({"workflow": "ticket_to_pr", "ref": "99"}, "no issue 99"),
-    ],
-)
-async def test_launch_rejects_unknown_workflow_or_ref(
-    client: httpx.AsyncClient, store: Store, payload: dict[str, str], detail: str
-) -> None:
-    response = await client.post("/api/runs", json=payload)
-    assert response.status_code == 422
-    assert response.json()["detail"] == detail
-    assert await store.list_runs() == []
-
-
 async def test_list_runs_newest_first(client: httpx.AsyncClient, store: Store) -> None:
-    first = await make_run(store)
-    second = await make_run(store)
+    first = await make_run(store, external_id="1")
+    second = await make_run(store, external_id="2")
     response = await client.get("/api/runs")
     assert response.status_code == 200
     assert [run["id"] for run in response.json()] == [str(second.id), str(first.id)]
@@ -206,34 +185,17 @@ async def test_cancel_active_run_then_finished_run_conflicts(
     assert response.status_code == 404
 
 
-async def test_add_guidance(client: httpx.AsyncClient, store: Store) -> None:
-    run = await make_run(store)
-    response = await client.post(
-        f"/api/runs/{run.id}/guidance", json={"body": "use tabs"}
-    )
-    assert response.status_code == 201
-    assert response.json()["delivered"] is False
-    [guidance] = await store.list_guidance(run.id)
-    assert (guidance.source, guidance.author, guidance.body) == (
-        "web",
-        "web",
-        "use tabs",
-    )
-
-
-@pytest.mark.parametrize("body", ["", "   "])
-async def test_empty_guidance_is_rejected(
-    client: httpx.AsyncClient, store: Store, body: str
+@pytest.mark.parametrize("path", ["/api/runs/{id}/guidance", "/runs/{id}/guidance"])
+async def test_guidance_cannot_be_sent_from_the_web_or_api(
+    client: httpx.AsyncClient, store: Store, path: str
 ) -> None:
     run = await make_run(store)
-    response = await client.post(f"/api/runs/{run.id}/guidance", json={"body": body})
-    assert response.status_code == 422
-    assert await store.list_guidance(run.id) == []
-
-
-async def test_guidance_for_unknown_run_is_404(client: httpx.AsyncClient) -> None:
-    response = await client.post(f"/api/runs/{uuid4()}/guidance", json={"body": "x"})
+    response = await client.post(path.format(id=run.id), data={"body": "use tabs"})
     assert response.status_code == 404
+    assert await store.list_guidance(run.id) == []
+    page = (await client.get(f"/runs/{run.id}")).text
+    assert "Comments on the issue reach the agents as guidance." in page
+    assert "guidance-form" not in page
 
 
 @pytest.mark.parametrize(
@@ -423,7 +385,7 @@ async def test_index_page_lists_runs_escaped(
     assert f'href="/runs/{run.id}"' in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert UNTRUSTED_TITLE not in html
-    assert '<option value="ticket_to_pr">ticket_to_pr</option>' in html
+    assert "<form" not in html
 
 
 async def test_run_page_renders_calls_and_guidance(
@@ -448,17 +410,17 @@ async def test_run_page_renders_calls_and_guidance(
     assert UNTRUSTED_TITLE not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "<h2>Calls</h2>" in html
-    assert (
-        "<th>Call</th><th>Kind</th><th>Status</th><th>Result</th><th>Error</th>" in html
-    )
+    assert '<ol id="calls" class="calls">' in html
     assert '<a href="https://example.test/issues/1">' in html
     assert '<a href="https://example.test/pull/3">' in html
     assert 'href="javascript:x"' not in html
-    assert "<td>javascript:x</td>" in html
-    assert "<td>{&#34;branch&#34;:&#34;&lt;b&gt;main&lt;/b&gt;&#34;}</td>" in html
-    assert "<td>[1,&#34;two&#34;]</td>" in html
-    assert "<td>None</td>" not in html
-    assert "<td>step</td>" in html
+    result = '<div class="call-result mono">'
+    assert f"{result}javascript:x</div>" in html
+    assert (
+        f"{result}{{&#34;branch&#34;:&#34;&lt;b&gt;main&lt;/b&gt;&#34;}}</div>" in html
+    )
+    assert f"{result}[1,&#34;two&#34;]</div>" in html
+    assert "None</div>" not in html
     assert "&lt;b&gt;bold&lt;/b&gt;" in html
     assert "not delivered" in html
     assert 'id="cancel" type="button">' in html
@@ -471,33 +433,6 @@ async def test_run_page_hides_cancel_for_finished_run(
     await store.finish_run(run.id, "succeeded")
     response = await client.get(f"/runs/{run.id}")
     assert 'id="cancel" type="button" hidden>' in response.text
-
-
-async def test_launch_form_redirects_to_the_new_run(
-    client: httpx.AsyncClient, store: Store
-) -> None:
-    response = await client.post("/runs", data={"workflow": "ticket_to_pr", "ref": "7"})
-    assert response.status_code == 201
-    [run] = await store.list_runs()
-    assert response.headers["HX-Redirect"] == f"/runs/{run.id}"
-
-
-@pytest.mark.parametrize(
-    ("form", "message"),
-    [
-        ({"workflow": "ticket_to_pr", "ref": "99"}, "no issue 99"),
-        ({"workflow": "nope", "ref": "7"}, "unknown workflow 'nope'"),
-        ({"workflow": "ticket_to_pr"}, "ref: Field required"),
-    ],
-)
-async def test_launch_form_error_is_html_to_show(
-    client: httpx.AsyncClient, store: Store, form: dict[str, str], message: str
-) -> None:
-    response = await client.post("/runs", data=form)
-    assert response.status_code == 422
-    assert response.headers["content-type"].startswith("text/html")
-    assert response.text == message
-    assert await store.list_runs() == []
 
 
 async def test_cancel_button_requests_cancel_then_reports_finished(
@@ -515,22 +450,6 @@ async def test_cancel_button_requests_cancel_then_reports_finished(
     response = await client.post(f"/runs/{run.id}/cancel")
     assert response.status_code == 409
     assert response.text == "run has already finished"
-
-
-async def test_guidance_form_adds_guidance_and_rejects_blank(
-    client: httpx.AsyncClient, store: Store
-) -> None:
-    run = await make_run(store)
-    response = await client.post(f"/runs/{run.id}/guidance", data={"body": "   "})
-    assert response.status_code == 422
-    assert "body:" in response.text
-    assert await store.list_guidance(run.id) == []
-
-    response = await client.post(f"/runs/{run.id}/guidance", data={"body": "use tabs"})
-    assert response.status_code == 201
-    assert response.headers["HX-Trigger"] == "refresh"
-    [guidance] = await store.list_guidance(run.id)
-    assert guidance.body == "use tabs"
 
 
 async def test_live_fragment_appends_new_events_and_polls_while_active(
@@ -551,7 +470,7 @@ async def test_live_fragment_appends_new_events_and_polls_while_active(
     assert '<div hx-swap-oob="beforeend:#events"><div>' in live
     assert "[log] &lt;b&gt;</div>" in live
     assert "[log] a</div>" not in live
-    assert '<table id="calls" hx-swap-oob="true">' in live
+    assert '<ol id="calls" class="calls" hx-swap-oob="true">' in live
 
     await store.finish_run(run.id, "succeeded")
     live = (await client.get(f"/runs/{run.id}/live?after={second.id}")).text
@@ -570,3 +489,93 @@ async def test_pages_link_static_files_that_are_served(
     response = await client.get(path)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(content_type)
+
+
+async def test_run_page_shows_one_agents_calls_as_a_conversation(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    first = await make_turn(store, run, "implementer", "Implement <issue>")
+    await store.append_events(run.id, [("agent", "Bash: ls")], first.id)
+    await store.finish_call(
+        first.id, "succeeded", {"message": "Done <b>it</b>", "structured": None}
+    )
+    review = await make_turn(store, run, "reviewer", "Review it", review=True)
+    await store.append_events(run.id, [("agent", "command: git diff")], review.id)
+    await store.finish_call(
+        review.id,
+        "succeeded",
+        {
+            "message": "Two things",
+            "structured": {"approved": False, "comments": ["<b>Cap it</b>"]},
+        },
+    )
+    running = await make_turn(store, run, "implementer", "Address these findings")
+    await store.append_event(run.id, "state", "call 2 started")
+
+    html = (await client.get(f"/runs/{run.id}")).text
+    implementer_href = f'href="/runs/{run.id}?agent=implementer"'
+    assert f'{implementer_href} aria-current="page"' in html
+    assert '<span class="pill pill-changes">changes</span>' in html
+    assert "ClaudeCode · #0, #2" in html
+    assert "Implement &lt;issue&gt;" in html
+    assert "Address these findings" in html
+    assert "Bash: ls</li>" in html
+    assert "Done &lt;b&gt;it&lt;/b&gt;" in html
+    assert f'<details id="call-{running.id}" class="turn" open>' in html
+    assert f'<details id="call-{first.id}" class="turn">' in html
+    assert "Call #2 is running" in html
+    assert "Review it" not in html
+    assert "command: git diff" not in html
+    assert "[state] call 2 started" in html
+    assert "[agent]" not in html
+
+    html = (await client.get(f"/runs/{run.id}?agent=reviewer")).text
+    assert "Review · approved: false" in html
+    assert "<li>&lt;b&gt;Cap it&lt;/b&gt;</li>" in html
+    assert "command: git diff</li>" in html
+    assert "Implement &lt;issue&gt;" not in html
+
+    html = (await client.get(f"/runs/{run.id}?agent=nobody")).text
+    assert f'{implementer_href} aria-current="page"' in html
+
+
+async def test_live_fragment_updates_the_shown_agents_thread(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    first = await make_turn(store, run, "implementer", "Implement it")
+    page = (await client.get(f"/runs/{run.id}")).text
+    assert "agent=implementer&amp;shown=1" in page
+
+    await store.append_events(run.id, [("agent", "Edit: a.py")], first.id)
+    await store.finish_call(
+        first.id, "succeeded", {"message": "Done", "structured": None}
+    )
+    second = await make_turn(store, run, "implementer", "Fix the findings")
+    [event] = await store.append_events(run.id, [("agent", "Read: b.py")], second.id)
+
+    live = (
+        await client.get(f"/runs/{run.id}/live?after=0&agent=implementer&shown=1")
+    ).text
+    assert f'hx-swap-oob="beforeend:#call-{first.id}-activity"><li' in live
+    assert "Edit: a.py</li>" in live
+    assert f'<div id="call-{first.id}-outcome" hx-swap-oob="true">' in live
+    assert "Done</div>" in live
+    assert '<div hx-swap-oob="beforeend:#thread">' in live
+    assert f'<details id="call-{second.id}" class="turn" open>' in live
+    assert "Fix the findings" in live
+    assert "Read: b.py</li>" in live
+    assert f"after={event.id}&amp;agent=implementer&amp;shown=2" in live
+
+
+async def test_live_fragment_reloads_a_page_opened_before_any_agent_ran(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    response = await client.get(f"/runs/{run.id}/live")
+    assert "HX-Refresh" not in response.headers
+
+    await make_turn(store, run, "implementer", "Implement it")
+    response = await client.get(f"/runs/{run.id}/live")
+    assert response.headers["HX-Refresh"] == "true"

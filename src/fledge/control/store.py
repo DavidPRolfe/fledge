@@ -17,7 +17,6 @@ from pydantic import JsonValue, TypeAdapter
 from fledge.core import WorkItem
 from fledge.engine import CallKind
 
-RunOrigin = Literal["poll", "manual"]
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
 TerminalRunStatus = Literal["succeeded", "failed", "cancelled"]
 CallStatus = Literal["running", "succeeded", "failed", "cancelled"]
@@ -38,7 +37,6 @@ class WorkflowRef:
 class RunRow:
     id: UUID
     external_id: str
-    origin: RunOrigin
     workflow: str
     title: str
     body: str
@@ -120,28 +118,6 @@ _GUIDANCE = _columns(Guidance)
 _FILES = TypeAdapter(dict[str, str])
 
 
-_INSERT_RUN = sql.SQL(
-    "INSERT INTO runs (origin, workflow, snapshot_hash, "
-    "external_id, title, body, url, repo_url) "
-    "SELECT %s, %s, %s, %s, %s, %s, %s, %s"
-)
-
-
-def _run_values(
-    origin: RunOrigin, workflow: WorkflowRef, work: WorkItem
-) -> tuple[str, ...]:
-    return (
-        origin,
-        workflow.name,
-        workflow.snapshot_hash,
-        work.external_id,
-        work.title,
-        work.body,
-        work.url,
-        work.repo_url,
-    )
-
-
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -190,45 +166,32 @@ class Store:
             raise LookupError(f"no workflow snapshot {snapshot_hash}")
         return _FILES.validate_python(row[0])
 
-    async def create_manual_run(self, workflow: WorkflowRef, work: WorkItem) -> RunRow:
-        async with (
-            self._pool.connection() as conn,
-            conn.cursor(row_factory=class_row(RunRow)) as cur,
-        ):
-            await cur.execute(
-                sql.SQL("{} RETURNING {}").format(_INSERT_RUN, _RUN),
-                _run_values("manual", workflow, work),
-            )
-            return _one(await cur.fetchone())
-
-    async def create_polled_run(
-        self, workflow: WorkflowRef, work: WorkItem
-    ) -> RunRow | None:
-        """Insert a pending run unless any run exists for (workflow, external_id).
+    async def create_run(self, workflow: WorkflowRef, work: WorkItem) -> RunRow | None:
+        """Insert a pending run unless one exists for (workflow, external_id).
 
         Returns None when one already exists.
         """
         async with (
             self._pool.connection() as conn,
-            conn.transaction(),
             conn.cursor(row_factory=class_row(RunRow)) as cur,
         ):
-            # runs has no unique key on (workflow, external_id) because manual
-            # launches may repeat an item, so concurrent polled inserts for the
-            # same item are serialised with a transaction-scoped lock. The
-            # INSERT starts after the lock is held and so sees any row a
-            # competing transaction committed.
-            await cur.execute(
-                "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
-                (workflow.name, work.external_id),
-            )
             await cur.execute(
                 sql.SQL(
-                    "{} WHERE NOT EXISTS ("
-                    "SELECT 1 FROM runs WHERE workflow = %s AND external_id = %s) "
+                    "INSERT INTO runs (workflow, snapshot_hash, "
+                    "external_id, title, body, url, repo_url) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (workflow, external_id) DO NOTHING "
                     "RETURNING {}"
-                ).format(_INSERT_RUN, _RUN),
-                (*_run_values("poll", workflow, work), workflow.name, work.external_id),
+                ).format(_RUN),
+                (
+                    workflow.name,
+                    workflow.snapshot_hash,
+                    work.external_id,
+                    work.title,
+                    work.body,
+                    work.url,
+                    work.repo_url,
+                ),
             )
             return await cur.fetchone()
 

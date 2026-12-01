@@ -38,12 +38,11 @@ Fledge is configured with environment variables. With the bundled
 | --- | --- |
 | `fledge init --repo owner/name` | Write a starter workflow. Options: `--label` (default `fledge`), `--name` (default `tickets`), `--dir` (default `workflows`). |
 | `fledge serve` | Run fledge. Options: `--host`, `--port` (default 8000). |
-| `fledge submit --workflow NAME REF...` | Launch a run for each ref. Option: `--url` (default `http://localhost:8000`). |
 | `fledge migrate` | Apply database migrations. `serve` does this at startup. |
 
 ## HTTP API
 
-The web view and `fledge submit` use a JSON API under `/api`. An interactive
+The web view uses a JSON API under `/api`. An interactive
 schema is served at `/docs`.
 
 | Method and path | Purpose |
@@ -51,6 +50,4 @@ schema is served at `/docs`.
 | `GET /api/runs` | List runs, newest first. |
 | `GET /api/runs/{id}` | One run with its calls and guidance. |
 | `GET /api/runs/{id}/events?after={event_id}` | Events after a cursor. |
-| `POST /api/runs` | Launch a run: `{"workflow": "tickets", "ref": "12"}`. |
 | `POST /api/runs/{id}/cancel` | Cancel a run. |
-| `POST /api/runs/{id}/guidance` | Send guidance: `{"body": "..."}`. |
