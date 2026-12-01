@@ -10,6 +10,7 @@ from pydantic import JsonValue
 from fledge.control.store import (
     CallRow,
     RunRow,
+    RunSearch,
     Store,
     TerminalRunStatus,
     WorkflowRef,
@@ -286,3 +287,70 @@ async def test_guidance(store: Store) -> None:
     history = await store.list_guidance(run.id)
     assert [g.id for g in history] == [*(g.id for g in claimed), late.id]
     assert all(g.delivered_at is not None for g in history)
+
+
+async def test_search_runs_pages_both_ways(store: Store) -> None:
+    runs = [await make_run(store, str(n)) for n in range(5)]
+    newest_first = [run.id for run in reversed(runs)]
+    search = RunSearch()
+
+    first = await store.search_runs(search, limit=2)
+    assert [run.id for run in first.runs] == newest_first[:2]
+    assert (first.total, first.newer, first.older) == (5, None, newest_first[1])
+
+    middle = await store.search_runs(search, before=first.older, limit=2)
+    assert [run.id for run in middle.runs] == newest_first[2:4]
+    assert (middle.newer, middle.older) == (newest_first[2], newest_first[3])
+
+    last = await store.search_runs(search, before=middle.older, limit=2)
+    assert [run.id for run in last.runs] == newest_first[4:]
+    assert last.older is None
+
+    back = await store.search_runs(search, after=middle.newer, limit=2)
+    assert [run.id for run in back.runs] == newest_first[:2]
+    assert (back.newer, back.older) == (None, newest_first[1])
+
+
+@pytest.mark.parametrize(
+    ("search", "expected"),
+    [
+        (RunSearch(), ["41", "42", "100%", "7"]),
+        (RunSearch(workflow="other"), ["7"]),
+        (RunSearch(statuses=("succeeded", "failed")), ["42"]),
+        (RunSearch(text="ISSUE 4"), ["41", "42"]),
+        (RunSearch(text="%"), ["100%"]),
+        (RunSearch(workflow="ticket_to_pr", text="7"), []),
+    ],
+)
+async def test_search_runs_filters(
+    store: Store, search: RunSearch, expected: list[str]
+) -> None:
+    for external_id in ["41", "42", "100%"]:
+        await make_run(store, external_id)
+    assert await store.create_run(OTHER, ISSUES, work_item("7"))
+    [_, second, *_] = await store.list_runs_with_status("pending")
+    await store.finish_run(second.id, "succeeded")
+
+    page = await store.search_runs(search, limit=10)
+
+    assert [run.external_id for run in reversed(page.runs)] == expected
+    assert page.total == len(expected)
+
+
+async def test_active_runs_their_running_calls_and_last_run_times(
+    store: Store,
+) -> None:
+    done, waiting, idle = [await make_run(store, str(n)) for n in range(3)]
+    await store.finish_run(done.id, "succeeded")
+    first = await store.create_call(
+        waiting.id, 0, "step", "clone_repo", function="m:clone_repo", args={}
+    )
+    await store.finish_call(first.id, "succeeded")
+    wait = await store.create_call(
+        waiting.id, 1, "wait", "merged", function="m:merged", args={}
+    )
+
+    assert [run.id for run in await store.list_active_runs()] == [waiting.id, idle.id]
+    calls = await store.running_calls([done.id, waiting.id, idle.id])
+    assert calls == {waiting.id: wait}
+    assert await store.last_run_times() == {"ticket_to_pr": idle.created_at}

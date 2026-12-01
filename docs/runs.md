@@ -6,7 +6,11 @@ nav_order: 4
 # Runs
 
 A run is one execution of a workflow for one ticket. The web view at
-<http://localhost:8000> lists runs and shows each one in detail.
+<http://localhost:8000> opens on your workflows: each one with its runs in
+progress and the step each run is on. A workflow's page lists its runs in
+progress and its finished runs. **All runs** searches every run by title or
+ticket number and filters by workflow and status; a filtered view's address
+can be bookmarked or shared.
 
 ## Start a run
 
