@@ -16,6 +16,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from fledge.core import WorkItem
 from fledge.engine import CallKind
+from fledge.triggers import Source
 
 RunOrigin = Literal["poll", "manual"]
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
@@ -42,8 +43,11 @@ class RunRow:
     workflow: str
     title: str
     body: str
-    url: str
+    url: str | None
     repo_url: str
+    ref: str | None
+    source_kind: str
+    source_label: str
     status: RunStatus
     cancel_requested: bool
     error: str | None
@@ -60,6 +64,7 @@ class RunRow:
             body=self.body,
             url=self.url,
             repo_url=self.repo_url,
+            ref=self.ref,
         )
 
 
@@ -121,24 +126,27 @@ _FILES = TypeAdapter(dict[str, str])
 
 
 _INSERT_RUN = sql.SQL(
-    "INSERT INTO runs (origin, workflow, snapshot_hash, "
-    "external_id, title, body, url, repo_url) "
-    "SELECT %s, %s, %s, %s, %s, %s, %s, %s"
+    "INSERT INTO runs (origin, workflow, snapshot_hash, source_kind, source_label, "
+    "external_id, title, body, url, repo_url, ref) "
+    "SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
 )
 
 
 def _run_values(
-    origin: RunOrigin, workflow: WorkflowRef, work: WorkItem
-) -> tuple[str, ...]:
+    origin: RunOrigin, workflow: WorkflowRef, source: Source, work: WorkItem
+) -> tuple[str | None, ...]:
     return (
         origin,
         workflow.name,
         workflow.snapshot_hash,
+        source.kind,
+        source.label,
         work.external_id,
         work.title,
         work.body,
         work.url,
         work.repo_url,
+        work.ref,
     )
 
 
@@ -190,19 +198,21 @@ class Store:
             raise LookupError(f"no workflow snapshot {snapshot_hash}")
         return _FILES.validate_python(row[0])
 
-    async def create_manual_run(self, workflow: WorkflowRef, work: WorkItem) -> RunRow:
+    async def create_manual_run(
+        self, workflow: WorkflowRef, source: Source, work: WorkItem
+    ) -> RunRow:
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=class_row(RunRow)) as cur,
         ):
             await cur.execute(
                 sql.SQL("{} RETURNING {}").format(_INSERT_RUN, _RUN),
-                _run_values("manual", workflow, work),
+                _run_values("manual", workflow, source, work),
             )
             return _one(await cur.fetchone())
 
     async def create_polled_run(
-        self, workflow: WorkflowRef, work: WorkItem
+        self, workflow: WorkflowRef, source: Source, work: WorkItem
     ) -> RunRow | None:
         """Insert a pending run unless any run exists for (workflow, external_id).
 
@@ -228,7 +238,11 @@ class Store:
                     "SELECT 1 FROM runs WHERE workflow = %s AND external_id = %s) "
                     "RETURNING {}"
                 ).format(_INSERT_RUN, _RUN),
-                (*_run_values("poll", workflow, work), workflow.name, work.external_id),
+                (
+                    *_run_values("poll", workflow, source, work),
+                    workflow.name,
+                    work.external_id,
+                ),
             )
             return await cur.fetchone()
 

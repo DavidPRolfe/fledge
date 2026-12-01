@@ -23,7 +23,7 @@ from fledge.control.settings import Settings
 from fledge.control.store import CallRow, RunRow, Store, WorkflowRef, hash_token
 from fledge.core import Sandbox, Service, StepContext, WorkItem
 from fledge.engine import StepFailed, ref, step, workflow
-from fledge.triggers import Trigger
+from fledge.triggers import Source, Trigger
 from fledge.wire import API_URL_ENV, READY_PORTS_ENV, STEP_RUN_ID_ENV, STEP_TOKEN_ENV
 
 pytestmark = pytest.mark.anyio
@@ -33,6 +33,8 @@ SNAPSHOT_HASH = "snapshot-under-test"
 
 
 class _NoTrigger:
+    source = Source("test.none", "No trigger")
+
     def start(self) -> Trigger:
         raise AssertionError("not started in these tests")
 
@@ -203,7 +205,7 @@ async def make_run(
         repo_url="https://example.test/repo.git",
     )
     return await store.create_manual_run(
-        WorkflowRef(workflow.name, SNAPSHOT_HASH), work
+        WorkflowRef(workflow.name, SNAPSHOT_HASH), _NoTrigger.source, work
     )
 
 

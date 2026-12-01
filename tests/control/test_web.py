@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -12,13 +13,14 @@ from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import CallRow, RunRow, Store, WorkflowRef, hash_token
 from fledge.control.web.app import create_app
 from fledge.core import WorkItem
-from fledge.triggers import Comment
+from fledge.triggers import Comment, Source
 
 pytestmark = pytest.mark.anyio
 
 UNTRUSTED_TITLE = "<script>alert(1)</script>"
 SNAPSHOT_FILES = {"ticket_to_pr.py": "# workflow source"}
 TICKET_TO_PR = WorkflowRef("ticket_to_pr", "snapshot-under-test")
+ISSUES = Source("test.issue", "Test issue")
 
 
 def work_item(external_id: str, title: str = "Fix the thing") -> WorkItem:
@@ -28,6 +30,7 @@ def work_item(external_id: str, title: str = "Fix the thing") -> WorkItem:
         body="Body",
         url=f"https://example.test/issues/{external_id}",
         repo_url="https://example.test/repo.git",
+        ref=f"acme/api#{external_id}",
     )
 
 
@@ -60,14 +63,16 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
     trigger = FakeTrigger({"7": work_item("7"), "8": work_item("8", UNTRUSTED_TITLE)})
-    app = create_app(store, {"ticket_to_pr": TriggerBinding(trigger, TICKET_TO_PR)})
+    app = create_app(
+        store, {"ticket_to_pr": TriggerBinding(trigger, TICKET_TO_PR, ISSUES)}
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 
 async def make_run(store: Store, title: str = "Fix the thing") -> RunRow:
-    return await store.create_manual_run(TICKET_TO_PR, work_item("1", title))
+    return await store.create_manual_run(TICKET_TO_PR, ISSUES, work_item("1", title))
 
 
 async def make_step(
@@ -328,6 +333,7 @@ async def test_internal_context_has_the_calls_function_and_arguments(
             "body": "Body",
             "url": "https://example.test/issues/1",
             "repo_url": "https://example.test/repo.git",
+            "ref": "acme/api#1",
         },
         "function": "fledge.steps:run_turn",
         "args": {"agent": "implementer", "prompt": "Fix it"},
@@ -435,6 +441,36 @@ async def test_index_page_lists_runs_escaped(
     assert '<option value="ticket_to_pr">ticket_to_pr</option>' in html
 
 
+async def test_runs_show_their_source_and_how_they_started(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    linked = await make_run(store)
+    polled = await store.create_polled_run(
+        TICKET_TO_PR, ISSUES, replace(work_item("2"), url="javascript:x", ref=None)
+    )
+    assert polled is not None
+    chip = (
+        '<a class="source" href="https://example.test/issues/1">'
+        '<span class="source-kind">Test issue</span>'
+        '<span class="source-ref" title="acme/api#1">acme/api#1</span></a>'
+    )
+    unlinked = '<span class="source"><span class="source-kind">Test issue</span></span>'
+
+    index = (await client.get("/")).text
+    linked_page = (await client.get(f"/runs/{linked.id}")).text
+    polled_page = (await client.get(f"/runs/{polled.id}")).text
+
+    assert chip in index
+    assert unlinked in index
+    assert 'href="javascript:x"' not in index
+    assert "Launched by hand" in index
+    assert "Picked up automatically" in index
+    assert chip in linked_page
+    assert "Launched by hand" in linked_page
+    assert unlinked in polled_page
+    assert "Picked up automatically" in polled_page
+
+
 async def test_run_page_renders_calls_and_guidance(
     client: httpx.AsyncClient, store: Store
 ) -> None:
@@ -458,7 +494,6 @@ async def test_run_page_renders_calls_and_guidance(
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "<h2>Calls</h2>" in html
     assert '<ol id="calls" class="calls">' in html
-    assert '<a href="https://example.test/issues/1">' in html
     assert '<a href="https://example.test/pull/3">' in html
     assert 'href="javascript:x"' not in html
     result = '<div class="call-result mono">'

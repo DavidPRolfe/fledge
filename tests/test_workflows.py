@@ -10,7 +10,7 @@ from fledge.github import GitHubIssues
 from fledge.github.api import MissingTokenError
 from fledge.harnesses import ClaudeCode
 from fledge.scaffold import write_github_workflow
-from fledge.triggers import Trigger
+from fledge.triggers import Source, Trigger
 from fledge.workflows import load_workflows, read_snapshot, snapshot_hash
 
 TICKETS = """\
@@ -33,6 +33,8 @@ helper = Agent("helper", FakeHarness())
 SHARED = """\
 from dataclasses import dataclass
 
+from fledge.triggers import Source
+
 
 class FakeTrigger:
     def check(self):
@@ -49,6 +51,8 @@ class FakeTrigger:
 
 
 class StartsFake:
+    source = Source("test.fake", "Fake")
+
     def start(self):
         return FakeTrigger()
 
@@ -169,6 +173,7 @@ def test_start_triggers_binds_each_workflow_to_its_snapshot() -> None:
     assert name == "tickets"
     assert isinstance(binding.trigger, Trigger)
     assert binding.workflow == WorkflowRef("tickets", "abc123")
+    assert binding.source == Source("test.fake", "Fake")
 
 
 def test_github_issues_reads_the_token_only_when_started() -> None:

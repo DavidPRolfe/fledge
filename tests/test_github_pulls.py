@@ -1,7 +1,7 @@
 import json
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -927,7 +927,7 @@ def test_open_pull_request_and_push_prompt_the_agent_then_verify(
     assert "fledge/abc" in open_prompt
     assert "trunk" in open_prompt
     assert "--draft" in open_prompt
-    assert WORK.url in open_prompt
+    assert "https://github.com/acme/api/issues/12" in open_prompt
     push_prompt = calls[2].args["prompt"]
     assert isinstance(push_prompt, str)
     assert "fledge/abc" in push_prompt
@@ -947,6 +947,25 @@ def test_open_pull_request_without_draft_does_not_ask_for_one(tmp_path: Path) ->
     prompt = outcome.call.args["prompt"]
     assert isinstance(prompt, str)
     assert "draft" not in prompt
+
+
+def test_open_pull_request_for_work_without_a_link_references_no_ticket(
+    tmp_path: Path,
+) -> None:
+    repo = Repo("https://github.com/acme/api", tmp_path, "fledge/abc", "main")
+
+    @workflow(trigger=GitHubIssues("acme/api", "fledge"))
+    def publish(run: Run) -> None:
+        open_pull_request(implementer, repo)
+
+    work = replace(WORK, url=None)
+    outcome = engine.replay(publish, Run(uuid4(), work), SINCE, [])
+
+    assert isinstance(outcome, engine.Suspended)
+    prompt = outcome.call.args["prompt"]
+    assert isinstance(prompt, str)
+    assert "ticket" not in prompt
+    assert "None" not in prompt
 
 
 @pytest.mark.usefixtures("token")

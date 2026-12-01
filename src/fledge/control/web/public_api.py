@@ -34,7 +34,7 @@ async def launch_run(
         work = await asyncio.to_thread(binding.trigger.fetch, body.ref)
     except ValueError as err:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(err)) from err
-    run = await store.create_manual_run(binding.workflow, work)
+    run = await store.create_manual_run(binding.workflow, binding.source, work)
     return RunOut.model_validate(run)
 
 

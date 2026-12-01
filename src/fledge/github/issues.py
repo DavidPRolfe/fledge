@@ -8,7 +8,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from fledge.core import WorkItem
 from fledge.github import api
-from fledge.triggers import Comment, TriggerCheckError
+from fledge.triggers import Comment, Source, TriggerCheckError
 
 
 class _PullRequestLink(BaseModel):
@@ -25,6 +25,7 @@ class _Issue(BaseModel):
 
 _ISSUES = TypeAdapter(list[_Issue])
 _COMMENTS = TypeAdapter(list[api.IssueComment])
+_SOURCE = Source(kind="github.issue", label="GitHub issue")
 
 
 class GitHubIssuesTrigger:
@@ -61,6 +62,7 @@ class GitHubIssuesTrigger:
             body=issue.body or "",
             url=issue.html_url,
             repo_url=f"https://github.com/{self._repo}.git",
+            ref=f"{self._repo}#{issue.number}",
         )
 
     def check(self) -> None:
@@ -179,6 +181,10 @@ class GitHubIssues:
             raise ValueError(
                 f"label must be non-empty without commas, got {self.label!r}"
             )
+
+    @property
+    def source(self) -> Source:
+        return _SOURCE
 
     def start(self) -> GitHubIssuesTrigger:
         return GitHubIssuesTrigger(self.repo, self.label)

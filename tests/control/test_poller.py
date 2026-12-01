@@ -9,7 +9,7 @@ from fledge.control.settings import Settings
 from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import Store, WorkflowRef
 from fledge.core import WorkItem
-from fledge.triggers import Comment
+from fledge.triggers import Comment, Source
 
 pytestmark = pytest.mark.anyio
 
@@ -56,7 +56,13 @@ SNAPSHOT_HASH = "snapshot-under-test"
 
 
 def bind(name: str, trigger: FakeTrigger) -> dict[str, TriggerBinding]:
-    return {name: TriggerBinding(trigger, WorkflowRef(name, SNAPSHOT_HASH))}
+    return {
+        name: TriggerBinding(
+            trigger,
+            WorkflowRef(name, SNAPSHOT_HASH),
+            Source("test.issue", "Test issue"),
+        )
+    }
 
 
 @pytest.fixture
