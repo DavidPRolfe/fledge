@@ -4,9 +4,10 @@ Styles live in static/fledge.css.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal, get_args
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from htpy import (
     header,
     html,
     img,
+    label,
     li,
     link,
     main,
@@ -85,6 +87,15 @@ _HTMX_CONFIG = json.dumps(
 # Cancel responses send this event so the run status refreshes at once instead
 # of on the next poll.
 REFRESH_EVENT = "refresh"
+
+DOCS_URL = "https://davidprolfe.github.io/fledge/"
+
+# Runs listed per workflow card on the home page, and in progress on a
+# workflow's page, before the rest are behind a link.
+_CARD_RUNS = 5
+_ACTIVE_SHOWN = 10
+
+type _Section = Literal["workflows", "runs"] | None
 
 _POLL_SECONDS = 2
 _ACTIVE_STATUSES = ("pending", "running")
@@ -193,7 +204,11 @@ def _pill(status: RunStatus | CallStatus) -> Element:
     return span(f".pill.pill-{status}")[status]
 
 
-def _page(page_title: str, content: Node) -> Element:
+def _nav_link(href: str, label: str, *, current: bool) -> Element:
+    return a(href=href, aria_current="page" if current else None)[label]
+
+
+def _page(page_title: str, content: Node, *, section: _Section = None) -> Element:
     return html(lang="en")[
         head[
             meta(charset="utf-8"),
@@ -209,7 +224,11 @@ def _page(page_title: str, content: Node) -> Element:
                     a(".brand", href="/")[
                         img(src="/static/logo.svg", alt=""), "fledge"
                     ],
-                    nav[a(href="/")["Runs"]],
+                    nav(".topnav", aria_label="Main")[
+                        _nav_link("/", "Workflows", current=section == "workflows"),
+                        _nav_link("/runs", "All runs", current=section == "runs"),
+                        a(href=DOCS_URL)["Docs"],
+                    ],
                 ]
             ],
             main[content],
@@ -217,50 +236,299 @@ def _page(page_title: str, content: Node) -> Element:
     ]
 
 
-def index_page(runs: Sequence[RunOut], workflows: Sequence[str]) -> Element:
-    rows = [
-        tr[
-            td[a(href=f"/runs/{run.id}")[run.title]],
-            td[_pill(run.status)],
-            td(".mono")[run.workflow],
-            td(".mono")[run.origin],
-            td(".mono")[run.external_id],
-            td(".mono")[_time(run.created_at)],
-            td(".mono")[_duration(run.started_at, run.finished_at)],
-        ]
-        for run in runs
+@dataclass(frozen=True)
+class RunItem:
+    run: RunOut
+    call: CallOut | None
+    """The run's running call, if it has one."""
+
+
+@dataclass(frozen=True)
+class RunList:
+    """One page of runs, and the runs to page from to reach its neighbours."""
+
+    items: Sequence[RunItem]
+    total: int
+    newer: UUID | None
+    older: UUID | None
+
+
+def _step(item: RunItem) -> str:
+    if item.run.status == "pending":
+        return "not started"
+    if item.call is None:
+        return ""
+    if item.call.kind == "wait":
+        return f"waiting on {item.call.name}"
+    return item.call.name
+
+
+def _run_link(run: RunOut) -> Element:
+    return a(".ellip", href=f"/runs/{run.id}", title=run.title)[run.title]
+
+
+def _launch_form(workflows: Sequence[str], selected: str | None = None) -> Element:
+    return form("#launch", hx_post="/runs", hx_target="#launch-error")[
+        select(name="workflow", required=True, aria_label="Workflow")[
+            (option(value=name, selected=name == selected)[name] for name in workflows)
+        ],
+        input_(name="ref", placeholder="ticket ref", required=True),
+        button(type="submit")["Launch run"],
     ]
+
+
+def _active_counts(items: Sequence[RunItem]) -> str:
+    running = sum(item.run.status == "running" for item in items)
+    queued = len(items) - running
+    parts = [f"{running} running"] if running else []
+    if queued:
+        parts.append(f"{queued} queued")
+    return " · ".join(parts)
+
+
+def _workflow_card(name: str, items: Sequence[RunItem]) -> Element:
+    href = f"/workflows/{name}"
+    hidden = len(items) - _CARD_RUNS
+    return section(".card.flush.workflow-card")[
+        a(".workflow-head", href=href)[h2(".mono")[name], span[_active_counts(items)]],
+        ul(".run-rows")[
+            (
+                li[
+                    _pill(item.run.status),
+                    _run_link(item.run),
+                    span(".mono.muted.nowrap")[_step(item)],
+                ]
+                for item in items[:_CARD_RUNS]
+            )
+        ],
+        hidden > 0 and a(".more", href=href)[f"{hidden} more in {name}"],
+    ]
+
+
+def workflows_page(
+    workflows: Sequence[str],
+    active: Sequence[RunItem],
+    last_run: Mapping[str, datetime],
+) -> Element:
+    by_workflow: dict[str, list[RunItem]] = {name: [] for name in workflows}
+    for item in active:
+        by_workflow.setdefault(item.run.workflow, []).append(item)
+    busy = sorted(
+        (name for name, items in by_workflow.items() if items),
+        key=lambda name: (-len(by_workflow[name]), name),
+    )
+    idle = sorted(name for name, items in by_workflow.items() if not items)
     return _page(
         "fledge",
         [
-            div(".page-head")[
-                h1["Runs ", span(".muted")[str(len(runs))]],
-                form("#launch", hx_post="/runs", hx_target="#launch-error")[
-                    select(name="workflow", required=True)[
-                        (option(value=name)[name] for name in workflows)
-                    ],
-                    input_(name="ref", placeholder="ticket ref", required=True),
-                    button(type="submit")["Launch run"],
+            div(".page-head")[h1["Workflows"], _launch_form(workflows)],
+            p("#launch-error.error"),
+            busy
+            and [
+                h2["In progress"],
+                div(".workflow-grid")[
+                    (_workflow_card(name, by_workflow[name]) for name in busy)
                 ],
             ],
-            p("#launch-error.error"),
-            div(".card.flush")[
-                table[
-                    thead[
-                        tr[
-                            th["Title"],
-                            th["Status"],
-                            th["Workflow"],
-                            th["Origin"],
-                            th["Ref"],
-                            th["Created"],
-                            th["Duration"],
+            idle
+            and [
+                h2["Nothing running"],
+                ul(".card.flush.idle-list")[
+                    (
+                        li[
+                            a(href=f"/workflows/{name}")[
+                                span(".mono")[name],
+                                span(".muted")[
+                                    "never run"
+                                    if name not in last_run
+                                    else ["last run ", _time(last_run[name])]
+                                ],
+                            ]
                         ]
-                    ],
-                    tbody[rows or tr[td(".muted", colspan="7")["No runs yet."]]],
+                        for name in idle
+                    )
                 ],
             ],
         ],
+        section="workflows",
+    )
+
+
+def _pager(runs: RunList, path: str, query: Mapping[str, str]) -> Element:
+    def link(label: str, key: str, cursor: UUID | None) -> Element:
+        if cursor is None:
+            return span(".page-link", aria_disabled="true")[label]
+        params = urlencode({**query, key: str(cursor)})
+        return a(".page-link", href=f"{path}?{params}")[label]
+
+    noun = "run" if runs.total == 1 else "runs"
+    return div(".pager")[
+        span(".mono")[f"{runs.total} {noun}"],
+        span(".pager-links")[
+            link("Newer", "after", runs.newer), link("Older", "before", runs.older)
+        ],
+    ]
+
+
+def workflow_page(
+    name: str,
+    workflows: Sequence[str],
+    active: Sequence[RunItem],
+    *,
+    show_all: bool,
+    finished: RunList,
+) -> Element:
+    shown = active if show_all else active[:_ACTIVE_SHOWN]
+    path = f"/workflows/{name}"
+    return _page(
+        f"{name} · fledge",
+        [
+            nav(".breadcrumb.mono", aria_label="Breadcrumb")[
+                a(href="/")["Workflows"], f" / {name}"
+            ],
+            div(".page-head")[
+                h1(".workflow-title")[name], _launch_form(workflows, name)
+            ],
+            p("#launch-error.error"),
+            h2["In progress ", span(".muted")[str(len(active))]],
+            div(".card.flush")[
+                table(".run-table")[
+                    thead[
+                        tr[th["Status"], th["Run"], th["Current step"], th["Started"]]
+                    ],
+                    tbody[
+                        [
+                            tr[
+                                td[_pill(item.run.status)],
+                                td(".title-cell")[_run_link(item.run)],
+                                td(".mono")[_step(item)],
+                                td(".mono")[_time(item.run.created_at)],
+                            ]
+                            for item in shown
+                        ]
+                        or tr[td(".muted", colspan="4")["No runs in progress."]]
+                    ],
+                ],
+                len(shown) < len(active)
+                and div(".pager")[
+                    span[f"Showing {len(shown)} of {len(active)}"],
+                    a(href=f"{path}?active=all")[f"Show all {len(active)}"],
+                ],
+            ],
+            div(".section-head")[
+                h2["Finished"],
+                a(href=f"/runs?{urlencode({'workflow': name})}")[f"Search {name} runs"],
+            ],
+            div(".card.flush")[
+                table(".run-table")[
+                    thead[tr[th["Status"], th["Run"], th["Finished"], th["Duration"]]],
+                    tbody[
+                        [
+                            tr[
+                                td[_pill(item.run.status)],
+                                td(".title-cell")[_run_link(item.run)],
+                                td(".mono")[_time(item.run.finished_at)],
+                                td(".mono")[
+                                    _duration(item.run.started_at, item.run.finished_at)
+                                ],
+                            ]
+                            for item in finished.items
+                        ]
+                        or tr[td(".muted", colspan="4")["No finished runs yet."]]
+                    ],
+                ],
+                _pager(finished, path, {}),
+            ],
+        ],
+        section="workflows",
+    )
+
+
+def runs_page(
+    workflows: Sequence[str],
+    search: Mapping[str, str],
+    runs: RunList,
+) -> Element:
+    """`search` holds the filters as query parameters: q, workflow and status."""
+    filtered = any(search.values())
+    return _page(
+        "All runs · fledge",
+        [
+            h1["All runs"],
+            form(".filters", action="/runs", method="get")[
+                label[
+                    span(".label")["Search"],
+                    input_(
+                        type="search",
+                        name="q",
+                        value=search.get("q", ""),
+                        placeholder="Title or ticket",
+                    ),
+                ],
+                label[
+                    span(".label")["Workflow"],
+                    select(name="workflow")[
+                        option(value="")["All workflows"],
+                        (
+                            option(value=name, selected=name == search.get("workflow"))[
+                                name
+                            ]
+                            for name in workflows
+                        ),
+                    ],
+                ],
+                label[
+                    span(".label")["Status"],
+                    select(name="status")[
+                        option(value="")["Any status"],
+                        (
+                            option(value=value, selected=value == search.get("status"))[
+                                value
+                            ]
+                            for value in get_args(RunStatus)
+                        ),
+                    ],
+                ],
+                button(type="submit")["Filter"],
+                filtered and a(".clear", href="/runs")["Clear"],
+            ],
+            div(".card.flush")[
+                table(".run-table")[
+                    thead[
+                        tr[
+                            th["Status"],
+                            th["Run"],
+                            th["Workflow"],
+                            th["Current step"],
+                            th["Started"],
+                            th["Duration"],
+                        ]
+                    ],
+                    tbody[
+                        [
+                            tr[
+                                td[_pill(item.run.status)],
+                                td(".title-cell")[_run_link(item.run)],
+                                td(".mono")[item.run.workflow],
+                                td(".mono")[_step(item)],
+                                td(".mono")[_time(item.run.created_at)],
+                                td(".mono")[
+                                    _duration(item.run.started_at, item.run.finished_at)
+                                ],
+                            ]
+                            for item in runs.items
+                        ]
+                        or tr[
+                            td(".muted", colspan="6")[
+                                "No runs match." if filtered else "No runs yet."
+                            ]
+                        ]
+                    ],
+                ],
+                _pager(runs, "/runs", search),
+            ],
+        ],
+        section="runs",
     )
 
 

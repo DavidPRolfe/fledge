@@ -107,6 +107,32 @@ class Guidance:
     delivered_at: datetime | None
 
 
+@dataclass(frozen=True)
+class RunSearch:
+    """Filters for listing runs. The defaults match every run."""
+
+    workflow: str | None = None
+    statuses: Sequence[RunStatus] = ()
+    """Any of these. Empty matches every status."""
+    text: str = ""
+    """Matched anywhere in the title or the external id, ignoring case."""
+
+
+@dataclass(frozen=True)
+class RunPage:
+    runs: list[RunRow]
+    total: int
+    """How many runs match the search, across all pages."""
+    newer: UUID | None
+    """Pass as `after` to get the page of newer runs. None on the first page."""
+    older: UUID | None
+    """Pass as `before` to get the page of older runs. None on the last page."""
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _columns(row_type: type) -> sql.Composed:
     # class_row builds each dataclass from columns of the same names, so the
     # select list is derived from the fields to keep the two in step.
@@ -269,6 +295,114 @@ class Store:
                 (status,),
             )
             return await cur.fetchall()
+
+    async def list_active_runs(self) -> list[RunRow]:
+        """Pending and running runs, oldest first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=class_row(RunRow)) as cur,
+        ):
+            await cur.execute(
+                sql.SQL(
+                    "SELECT {} FROM runs WHERE status IN ('pending', 'running') "
+                    "ORDER BY created_at, id"
+                ).format(_RUN)
+            )
+            return await cur.fetchall()
+
+    async def search_runs(
+        self,
+        search: RunSearch,
+        *,
+        before: UUID | None = None,
+        after: UUID | None = None,
+        limit: int,
+    ) -> RunPage:
+        """One page of matching runs, newest first.
+
+        `before` pages to older runs than the given one, `after` to newer ones.
+        Paging by a run rather than an offset keeps pages stable while new
+        runs arrive.
+        """
+        conditions: list[sql.Composable] = [sql.SQL("TRUE")]
+        params: list[str | list[str]] = []
+        if search.workflow is not None:
+            conditions.append(sql.SQL("workflow = %s"))
+            params.append(search.workflow)
+        if search.statuses:
+            conditions.append(sql.SQL("status = ANY(%s)"))
+            params.append(list(search.statuses))
+        if search.text:
+            conditions.append(sql.SQL("(title ILIKE %s OR external_id ILIKE %s)"))
+            pattern = f"%{_escape_like(search.text)}%"
+            params += [pattern, pattern]
+        where = sql.SQL(" AND ").join(conditions)
+
+        cursor = after if after is not None else before
+        if cursor is not None:
+            op = sql.SQL(">" if after is not None else "<")
+            where = sql.SQL(
+                "{} AND (created_at, id) {} (SELECT created_at, id FROM runs WHERE id = %s)"
+            ).format(where, op)
+        order = sql.SQL("ASC" if after is not None else "DESC")
+        async with self._pool.connection() as conn:
+            count_cur = await conn.execute(
+                sql.SQL("SELECT count(*) FROM runs WHERE {}").format(
+                    sql.SQL(" AND ").join(conditions)
+                ),
+                params,
+            )
+            total: int = _one(await count_cur.fetchone())[0]
+            async with conn.cursor(row_factory=class_row(RunRow)) as cur:
+                await cur.execute(
+                    sql.SQL(
+                        "SELECT {} FROM runs WHERE {} "
+                        "ORDER BY created_at {}, id {} LIMIT %s"
+                    ).format(_RUN, where, order, order),
+                    [*params, *([cursor] if cursor is not None else []), limit + 1],
+                )
+                fetched = await cur.fetchall()
+        runs = fetched[:limit]
+        more = len(fetched) > limit
+        if after is not None:
+            runs.reverse()
+            return RunPage(
+                runs=runs,
+                total=total,
+                newer=runs[0].id if more else None,
+                older=runs[-1].id if runs else None,
+            )
+        return RunPage(
+            runs=runs,
+            total=total,
+            newer=runs[0].id if before is not None and runs else None,
+            older=runs[-1].id if more else None,
+        )
+
+    async def last_run_times(self) -> dict[str, datetime]:
+        """When each workflow's newest run was created, by workflow name."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT workflow, max(created_at) FROM runs GROUP BY workflow"
+            )
+            rows: list[tuple[str, datetime]] = await cur.fetchall()
+        return dict(rows)
+
+    async def running_calls(self, run_ids: Sequence[UUID]) -> dict[UUID, CallRow]:
+        """Each run's latest running call, for runs that have one."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=class_row(CallRow)) as cur,
+        ):
+            await cur.execute(
+                sql.SQL(
+                    "SELECT DISTINCT ON (run_id) {} FROM calls "
+                    "WHERE run_id = ANY(%s) AND status = 'running' "
+                    "ORDER BY run_id, position DESC"
+                ).format(_CALL),
+                (list(run_ids),),
+            )
+            return {call.run_id: call for call in await cur.fetchall()}
 
     async def mark_run_running(self, run_id: UUID) -> bool:
         """Move a pending run to running. False if it was not pending."""

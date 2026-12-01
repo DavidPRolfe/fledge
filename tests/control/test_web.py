@@ -653,3 +653,115 @@ async def test_live_fragment_reloads_a_page_opened_before_any_agent_ran(
     await make_turn(store, run, "implementer", "Implement it")
     response = await client.get(f"/runs/{run.id}/live")
     assert response.headers["HX-Refresh"] == "true"
+
+
+async def make_runs(store: Store, count: int, title: str = "Run") -> list[RunRow]:
+    return [
+        await store.create_manual_run(
+            TICKET_TO_PR, work_item(str(n), f"{title} {n:02d}")
+        )
+        for n in range(count)
+    ]
+
+
+async def test_home_lists_busy_workflows_with_their_current_step(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    first, *_ = await make_runs(store, 6)
+    assert await store.mark_run_running(first.id)
+    await store.create_call(first.id, 0, "wait", "merged", function="m:merged", args={})
+
+    html = (await client.get("/")).text
+
+    assert '<a href="/" aria-current="page">Workflows</a>' in html
+    assert "1 running · 5 queued" in html
+    assert "waiting on merged" in html
+    assert "Run 04" in html
+    assert "Run 05" not in html
+    assert (
+        '<a class="more" href="/workflows/ticket_to_pr">1 more in ticket_to_pr</a>'
+        in html
+    )
+    assert "Nothing running" not in html
+
+
+async def test_home_lists_idle_workflows(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    assert "never run" in (await client.get("/")).text
+
+    [run] = await make_runs(store, 1)
+    await store.finish_run(run.id, "succeeded")
+    html = (await client.get("/")).text
+
+    assert "Nothing running" in html
+    assert "last run" in html
+    assert "In progress" not in html
+
+
+async def test_workflow_page_caps_runs_in_progress_and_pages_finished_ones(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    finished = await make_runs(store, 26, "Done")
+    for run in finished:
+        await store.finish_run(run.id, "failed")
+    await make_runs(store, 11, "Active")
+
+    html = (await client.get("/workflows/ticket_to_pr")).text
+    assert "Showing 10 of 11" in html
+    assert "Active 10" not in html
+    assert "Done 25" in html
+    assert "Done 00" not in html
+    assert "26 runs" in html
+    older = f'href="/workflows/ticket_to_pr?before={finished[1].id}">Older</a>'
+    assert older in html
+    assert '<span class="page-link" aria-disabled="true">Newer</span>' in html
+
+    all_active = (await client.get("/workflows/ticket_to_pr?active=all")).text
+    assert "Active 10" in all_active
+    last_page = (
+        await client.get(f"/workflows/ticket_to_pr?before={finished[1].id}")
+    ).text
+    assert "Done 00" in last_page
+    assert "Done 01" not in last_page
+    assert f'?after={finished[0].id}">Newer</a>' in last_page
+
+
+async def test_unknown_workflow_page_is_404(client: httpx.AsyncClient) -> None:
+    response = await client.get("/workflows/nope")
+    assert response.status_code == 404
+
+
+async def test_runs_page_filters_and_keeps_filters_when_paging(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    runs = await make_runs(store, 3, UNTRUSTED_TITLE)
+    await store.finish_run(runs[0].id, "failed")
+
+    html = (await client.get("/runs", params={"q": "script", "status": "pending"})).text
+    assert '<a href="/runs" aria-current="page">All runs</a>' in html
+    assert "2 runs" in html
+    assert UNTRUSTED_TITLE not in html
+    assert '<option value="pending" selected>pending</option>' in html
+    assert 'value="script"' in html
+    assert '<a class="clear" href="/runs">Clear</a>' in html
+
+    empty = (await client.get("/runs", params={"q": "nothing like it"})).text
+    assert "No runs match." in empty
+
+    response = await client.get("/runs", params={"status": "bogus"})
+    assert response.status_code == 422
+
+
+async def test_runs_page_links_keep_the_filters(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    runs = await make_runs(store, 51)
+
+    html = (
+        await client.get("/runs", params={"workflow": "ticket_to_pr", "q": "Run"})
+    ).text
+
+    assert "51 runs" in html
+    query = f"q=Run&amp;workflow=ticket_to_pr&amp;status=&amp;before={runs[1].id}"
+    assert f'href="/runs?{query}">Older</a>' in html

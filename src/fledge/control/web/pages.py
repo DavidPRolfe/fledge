@@ -4,8 +4,8 @@ Forms post here rather than to the JSON API so that htmx gets HTML back: a
 message to show on failure, or a redirect or refresh on success.
 """
 
-from collections.abc import Mapping
-from typing import Annotated
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Literal, get_args
 from urllib.parse import parse_qsl
 from uuid import UUID
 
@@ -14,10 +14,18 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ValidationError
 
 from fledge.control.snapshots import TriggerBinding
-from fledge.control.store import Store
+from fledge.control.store import (
+    RunPage,
+    RunRow,
+    RunSearch,
+    RunStatus,
+    Store,
+    TerminalRunStatus,
+)
 from fledge.control.web import views
 from fledge.control.web.public_api import launch_run
 from fledge.control.web.schemas import (
+    CallOut,
     EventOut,
     LaunchIn,
     RunOut,
@@ -26,6 +34,8 @@ from fledge.control.web.schemas import (
 )
 
 _REFRESH = {"HX-Trigger": views.REFRESH_EVENT}
+_FINISHED_PAGE = 25
+_RUNS_PAGE = 50
 
 
 async def _form[M: BaseModel](request: Request, model: type[M]) -> M:
@@ -64,14 +74,87 @@ async def _live(
     return HTMLResponse(str(views.run_live(detail, events, after, agent, shown)))
 
 
-def page_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRouter:
+async def _items(store: Store, runs: Sequence[RunRow]) -> list[views.RunItem]:
+    calls = await store.running_calls([run.id for run in runs])
+    return [
+        views.RunItem(
+            RunOut.model_validate(run),
+            CallOut.model_validate(calls[run.id]) if run.id in calls else None,
+        )
+        for run in runs
+    ]
+
+
+async def _run_list(store: Store, page: RunPage) -> views.RunList:
+    return views.RunList(
+        items=await _items(store, page.runs),
+        total=page.total,
+        newer=page.newer,
+        older=page.older,
+    )
+
+
+def _list_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRouter:
+    """The pages that list runs: the workflows, one workflow, and all runs."""
     router = APIRouter(default_response_class=HTMLResponse)
     workflow_names = sorted(workflows)
 
     @router.get("/")
     async def index() -> str:
-        runs = [RunOut.model_validate(run) for run in await store.list_runs()]
-        return str(views.index_page(runs, workflow_names))
+        active = await _items(store, await store.list_active_runs())
+        last_run = await store.last_run_times()
+        return str(views.workflows_page(workflow_names, active, last_run))
+
+    @router.get("/workflows/{name}")
+    async def workflow(
+        name: str,
+        active: Literal["all", ""] = "",
+        before: UUID | None = None,
+        after: UUID | None = None,
+    ) -> str:
+        # A workflow removed from the code still has a page while it has runs.
+        if name not in workflows and name not in await store.last_run_times():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no workflow {name!r}")
+        runs = [run for run in await store.list_active_runs() if run.workflow == name]
+        search = RunSearch(workflow=name, statuses=get_args(TerminalRunStatus))
+        page = await store.search_runs(
+            search, before=before, after=after, limit=_FINISHED_PAGE
+        )
+        return str(
+            views.workflow_page(
+                name,
+                workflow_names,
+                await _items(store, runs),
+                show_all=active == "all",
+                finished=await _run_list(store, page),
+            )
+        )
+
+    @router.get("/runs")
+    async def runs(
+        q: str = "",
+        workflow: str = "",
+        run_status: Annotated[RunStatus | Literal[""], Query(alias="status")] = "",
+        before: UUID | None = None,
+        after: UUID | None = None,
+    ) -> str:
+        search = RunSearch(
+            workflow=workflow or None,
+            statuses=(run_status,) if run_status else (),
+            text=q.strip(),
+        )
+        page = await store.search_runs(
+            search, before=before, after=after, limit=_RUNS_PAGE
+        )
+        query = {"q": q, "workflow": workflow, "status": run_status}
+        return str(views.runs_page(workflow_names, query, await _run_list(store, page)))
+
+    return router
+
+
+def page_routes(store: Store, workflows: Mapping[str, TriggerBinding]) -> APIRouter:
+    router = APIRouter(default_response_class=HTMLResponse)
+    router.include_router(_list_routes(store, workflows))
 
     @router.post("/runs")
     async def launch(request: Request) -> Response:
