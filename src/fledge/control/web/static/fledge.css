@@ -205,6 +205,10 @@ button.danger { background: var(--tint-red); }
 .filters .label { margin: 0; }
 .filters .clear { align-self: center; }
 
+/* A workflow's figures, above its runs. */
+.wf-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 20px; }
+.wf-tile-value { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
+
 @media (max-width: 720px) {
   :root { --gutter: 16px; }
 }
