@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 from pydantic import JsonValue, TypeAdapter
 
+from fledge.control.web.workflow_metrics import WorkflowMetrics
 from fledge.core import WorkItem
 from fledge.engine import CallKind
 from fledge.harnesses import Usage
@@ -381,6 +382,35 @@ class Store:
             newer=runs[0].id if before is not None and runs else None,
             older=runs[-1].id if more else None,
         )
+
+    async def workflow_metrics(self, workflow: str, since: datetime) -> WorkflowMetrics:
+        """Totals over the workflow's runs created at or after `since`."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=class_row(WorkflowMetrics)) as cur,
+        ):
+            await cur.execute(
+                "SELECT count(*) AS runs, "
+                "count(*) FILTER (WHERE finished) AS finished, "
+                "count(*) FILTER (WHERE status = 'succeeded') AS succeeded, "
+                "count(merged_at) AS merged, "
+                "count(cost_usd) AS costed, "
+                "sum(cost_usd) AS spend, "
+                "percentile_cont(0.5) WITHIN GROUP (ORDER BY merged_at - created_at) "
+                "AS median_time_to_merge, "
+                "percentile_cont(0.9) WITHIN GROUP (ORDER BY merged_at - created_at) "
+                "AS p90_time_to_merge, "
+                "percentile_cont(0.5) WITHIN GROUP (ORDER BY finished_at - started_at) "
+                "FILTER (WHERE finished) AS median_duration, "
+                "percentile_cont(0.9) WITHIN GROUP (ORDER BY finished_at - started_at) "
+                "FILTER (WHERE finished) AS p90_duration "
+                "FROM (SELECT status, created_at, started_at, finished_at, merged_at, "
+                "status IN ('succeeded', 'failed', 'cancelled') AS finished, "
+                "(SELECT sum(cost_usd) FROM usage WHERE run_id = runs.id) AS cost_usd "
+                "FROM runs WHERE workflow = %s AND created_at >= %s) AS recent",
+                (workflow, since),
+            )
+            return _one(await cur.fetchone())
 
     async def last_run_times(self) -> dict[str, datetime]:
         """When each workflow's newest run was created, by workflow name."""

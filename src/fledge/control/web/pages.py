@@ -5,6 +5,7 @@ message to show on failure, or a refresh on success.
 """
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from fledge.control.store import (
     Store,
     TerminalRunStatus,
 )
-from fledge.control.web import views
+from fledge.control.web import views, workflow_metrics
 from fledge.control.web.schemas import (
     CallOut,
     EventOut,
@@ -105,6 +106,9 @@ def _list_routes(store: Store) -> APIRouter:
                 await _items(store, runs),
                 show_all=active == "all",
                 finished=await _run_list(store, page),
+                metrics=await store.workflow_metrics(
+                    name, datetime.now(UTC) - workflow_metrics.WINDOW
+                ),
             )
         )
 
