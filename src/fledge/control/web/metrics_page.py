@@ -87,7 +87,7 @@ async def load(store: Store, period: Period) -> Metrics:
         days=days,
         today=today,
         workflows=[
-            WorkflowMetrics(*row) for row in await store.workflow_metrics(since)
+            WorkflowMetrics(*row) for row in await store.metrics_by_workflow(since)
         ],
         spend=[DaySpend(*row) for row in await store.daily_spend(since)],
     )

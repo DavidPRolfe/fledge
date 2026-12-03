@@ -391,7 +391,7 @@ class Store:
             rows: list[tuple[str, datetime]] = await cur.fetchall()
         return dict(rows)
 
-    async def workflow_metrics(
+    async def metrics_by_workflow(
         self, since: datetime
     ) -> list[tuple[str, int, int, Decimal | None, int, int, timedelta | None]]:
         """Totals over the runs created since then, for each workflow that has any.
