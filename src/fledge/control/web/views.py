@@ -96,7 +96,7 @@ DOCS_URL = "https://davidprolfe.github.io/fledge/"
 _CARD_RUNS = 5
 _ACTIVE_SHOWN = 10
 
-type _Section = Literal["workflows", "runs"] | None
+type _Section = Literal["workflows", "runs", "metrics"] | None
 
 _POLL_SECONDS = 2
 _ACTIVE_STATUSES = ("pending", "running")
@@ -248,6 +248,7 @@ def _page(page_title: str, content: Node, *, section: _Section = None) -> Elemen
                     nav(".topnav", aria_label="Main")[
                         _nav_link("/", "Workflows", current=section == "workflows"),
                         _nav_link("/runs", "All runs", current=section == "runs"),
+                        _nav_link("/metrics", "Metrics", current=section == "metrics"),
                         a(href=DOCS_URL)["Docs"],
                     ],
                 ]

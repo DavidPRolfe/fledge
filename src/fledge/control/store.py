@@ -3,7 +3,7 @@
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import TracebackType
 from typing import Literal, Self
@@ -390,6 +390,41 @@ class Store:
             )
             rows: list[tuple[str, datetime]] = await cur.fetchall()
         return dict(rows)
+
+    async def workflow_metrics(
+        self, since: datetime
+    ) -> list[tuple[str, int, int, Decimal | None, int, int, timedelta | None]]:
+        """Totals over the runs created since then, for each workflow that has any.
+
+        Each row is the workflow, its runs, how many finished, what they cost in
+        all, how many have a known cost, how many merged a pull request and the
+        median time from a run's creation to its merge.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT r.workflow, count(*), count(r.finished_at), "
+                "sum(c.cost_usd), count(c.cost_usd), count(r.merged_at), "
+                "percentile_cont(0.5) WITHIN GROUP "
+                "(ORDER BY r.merged_at - r.created_at) "
+                "FROM runs r LEFT JOIN ("
+                "SELECT run_id, sum(cost_usd) AS cost_usd FROM usage GROUP BY run_id"
+                ") c ON c.run_id = r.id "
+                "WHERE r.created_at >= %s GROUP BY r.workflow ORDER BY r.workflow",
+                (since,),
+            )
+            return await cur.fetchall()
+
+    async def daily_spend(self, since: datetime) -> list[tuple[date, str, Decimal]]:
+        """What each workflow's turns since then cost on each UTC day they ran."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT (u.at AT TIME ZONE 'UTC')::date AS day, r.workflow, "
+                "sum(u.cost_usd) FROM usage u JOIN runs r ON r.id = u.run_id "
+                "WHERE u.at >= %s AND u.cost_usd IS NOT NULL "
+                "GROUP BY day, r.workflow ORDER BY day, r.workflow",
+                (since,),
+            )
+            return await cur.fetchall()
 
     async def running_calls(self, run_ids: Sequence[UUID]) -> dict[UUID, CallRow]:
         """Each run's latest running call, for runs that have one."""
