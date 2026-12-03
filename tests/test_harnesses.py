@@ -1,13 +1,14 @@
 import json
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from fledge.builtin.harnesses import ClaudeCode, Codex
-from fledge.harnesses import Harness, Turn
+from fledge.harnesses import Harness, Turn, TurnResult, Usage
 
 FAKE_CLI = """\
 #!{python}
@@ -564,3 +565,106 @@ def test_failures_raise(
         harness_type(executable=str(cli.path)).run_turn(
             make_turn(workspace, schema=SCHEMA), lambda _: None
         )
+
+
+def claude_usage_events(
+    cost: float, **models: tuple[int, int, int, int]
+) -> list[dict[str, JsonValue]]:
+    """A turn whose result reports `cost` and, per model, its input, cache
+    read, cache creation and output tokens."""
+    return [
+        {**CLAUDE_OK[0], "model": "claude-main"},
+        *claude_events(
+            total_cost_usd=cost,
+            # The main loop's own usage, which leaves out subagents.
+            usage={"input_tokens": 1, "output_tokens": 1},
+            modelUsage={
+                name: {
+                    "inputTokens": fresh,
+                    "cacheReadInputTokens": read,
+                    "cacheCreationInputTokens": created,
+                    "outputTokens": output,
+                    "costUSD": 0.0,
+                }
+                for name, (fresh, read, created, output) in models.items()
+            },
+        )[1:],
+    ]
+
+
+def run_claude(
+    tmp_path: Path, workspace: Path, name: str, session_id: str | None, cost: float
+) -> TurnResult:
+    """Run a turn whose result reports these totals for the session so far."""
+    directory = tmp_path / name
+    directory.mkdir()
+    (workspace.parent / "state").mkdir(exist_ok=True)
+    events = claude_usage_events(cost, main=(100, 2000, 300, 40), helper=(10, 0, 0, 5))
+    if session_id is not None:
+        events = claude_usage_events(
+            cost, main=(150, 4000, 300, 70), helper=(10, 0, 0, 5)
+        )
+    cli = fake_cli(directory, events)
+    return ClaudeCode(executable=str(cli.path)).run_turn(
+        make_turn(workspace, session_id=session_id), lambda _: None
+    )
+
+
+def test_claude_reports_the_usage_of_all_its_models(
+    tmp_path: Path, workspace: Path
+) -> None:
+    result = run_claude(tmp_path, workspace, "first", None, 0.1234)
+
+    assert result.usage == Usage(
+        model="claude-main",
+        input_tokens=2410,
+        cached_input_tokens=2000,
+        output_tokens=45,
+        cost_usd=Decimal("0.1234"),
+    )
+
+
+def test_claude_resumed_turn_reports_what_the_turn_added_to_the_session(
+    tmp_path: Path, workspace: Path
+) -> None:
+    run_claude(tmp_path, workspace, "first", None, 0.1234)
+
+    result = run_claude(tmp_path, workspace, "second", "sess-1", 0.2)
+
+    assert result.usage == Usage(
+        model="claude-main",
+        input_tokens=2050,
+        cached_input_tokens=2000,
+        output_tokens=30,
+        cost_usd=Decimal("0.0766"),
+    )
+
+
+def test_claude_usage_is_unknown_without_the_sessions_earlier_totals(
+    tmp_path: Path, workspace: Path
+) -> None:
+    result = run_claude(tmp_path, workspace, "resumed", "sess-1", 0.2)
+
+    assert result.usage is None
+
+
+def test_claude_usage_is_unknown_when_the_sessions_totals_went_down(
+    tmp_path: Path, workspace: Path
+) -> None:
+    run_claude(tmp_path, workspace, "first", None, 0.5)
+
+    result = run_claude(tmp_path, workspace, "second", "sess-1", 0.2)
+
+    assert result.usage is None
+
+
+def test_claude_usage_is_unknown_when_the_result_reports_none(
+    tmp_path: Path, workspace: Path
+) -> None:
+    cli = fake_cli(tmp_path, CLAUDE_OK)
+
+    result = ClaudeCode(executable=str(cli.path)).run_turn(
+        make_turn(workspace), lambda _: None
+    )
+
+    assert result.usage is None

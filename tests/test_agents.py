@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -22,7 +23,7 @@ from fledge.engine import (
     Workflow,
     workflow,
 )
-from fledge.harnesses import Turn, TurnResult
+from fledge.harnesses import Turn, TurnResult, Usage
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(
@@ -48,6 +49,16 @@ class Decision:
     reason: str
 
 
+def usage_of(turn_number: int) -> Usage:
+    return Usage(
+        model="claude-test",
+        input_tokens=100 * turn_number,
+        cached_input_tokens=10 * turn_number,
+        output_tokens=turn_number,
+        cost_usd=Decimal("0.25") * turn_number,
+    )
+
+
 # A step rebuilds the harness from its fields, so what the turns were asked is
 # recorded here rather than on the instance.
 TURNS: list[Turn] = []
@@ -58,19 +69,26 @@ class FakeHarness:
     """Answers each turn in order; records what it was asked in TURNS."""
 
     structured: JsonValue = None
+    fails_on_turn: int | None = None
 
     def run_turn(self, turn: Turn, on_event: Callable[[str], None]) -> TurnResult:
         TURNS.append(turn)
         number = len(TURNS)
+        if number == self.fails_on_turn:
+            raise RuntimeError(f"turn {number} failed")
         on_event(f"turn {number}")
-        return TurnResult(f"session-{number}", f"done {number}", self.structured)
+        return TurnResult(
+            f"session-{number}", f"done {number}", self.structured, usage_of(number)
+        )
 
 
-def agent_json(name: str, structured: JsonValue = None) -> JsonValue:
+def agent_json(
+    name: str, structured: JsonValue = None, fails_on_turn: int | None = None
+) -> JsonValue:
     return {
         "name": name,
         "harness_type": "test_agents:FakeHarness",
-        "harness": {"structured": structured},
+        "harness": {"structured": structured, "fails_on_turn": fails_on_turn},
     }
 
 
@@ -247,6 +265,13 @@ class FakeContext:
     run_id: UUID = field(default_factory=uuid4)
     logs: list[str] = field(default_factory=list)
     agent_events: list[str] = field(default_factory=list)
+    usages: list[tuple[str, Usage]] = field(default_factory=list)
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        self.usages.append((agent, usage))
+
+    def record_merge(self, at: datetime) -> None:
+        del at
 
     def log(self, message: str) -> None:
         self.logs.append(message)
@@ -333,3 +358,24 @@ def test_run_turn_fails_without_a_structured_result(ctx: FakeContext) -> None:
     schema = TypeAdapter(Review).json_schema()
     with pytest.raises(RuntimeError, match="without a structured result"):
         run_turn.execute(ctx, turn_args(ctx.workspace, "review", schema))
+
+
+def test_run_turn_records_the_usage_of_every_turn(ctx: FakeContext) -> None:
+    ctx.pending_guidance = [["use tabs"]]
+
+    run_turn.execute(ctx, turn_args(ctx.workspace, "start"))
+
+    assert ctx.usages == [("dev", usage_of(1)), ("dev", usage_of(2))]
+
+
+def test_run_turn_keeps_the_usage_of_earlier_turns_when_a_later_one_fails(
+    ctx: FakeContext,
+) -> None:
+    ctx.pending_guidance = [["use tabs"]]
+    args = turn_args(ctx.workspace, "start")
+    args["agent"] = agent_json("dev", fails_on_turn=2)
+
+    with pytest.raises(RuntimeError, match="turn 2 failed"):
+        run_turn.execute(ctx, args)
+
+    assert ctx.usages == [("dev", usage_of(1))]

@@ -2,9 +2,12 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
+
+from fledge.harnesses import Usage
 
 
 @dataclass(frozen=True)
@@ -81,4 +84,12 @@ class StepContext(Protocol):
 
     def claim_guidance(self) -> list[str]:
         """Undelivered guidance for the run. Claiming marks it delivered."""
+        ...
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        """Add what one agent turn consumed to the run, against this step."""
+        ...
+
+    def record_merge(self, at: datetime) -> None:
+        """Record when the run's pull request merged."""
         ...

@@ -251,7 +251,13 @@ class Orchestrator:
             return checks.guidance_verdict([g.body for g in guidance])
         if call.poll is None:
             raise RuntimeError(f"wait {call.name} in run {run.id} has no poll")
-        return await asyncio.to_thread(call.poll, started_at)
+        merges: list[datetime] = []
+        result = await asyncio.to_thread(call.poll, started_at, merges.append)
+        # Stored before the wait is finished: once it is, replay returns its
+        # recorded verdict and never polls it again.
+        for at in merges:
+            await self._store.record_merge(run.id, at)
+        return result
 
     async def _check_running_step(self, step_run: CallRow) -> None:
         state = await self._runner.step_state(step_run.id)

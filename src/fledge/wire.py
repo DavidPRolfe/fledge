@@ -5,12 +5,15 @@ Routes, all under the bearer token in STEP_TOKEN_ENV:
     POST /internal/step-runs/{id}/events           body EventsIn
     POST /internal/step-runs/{id}/guidance/claim   returns GuidanceClaim
     POST /internal/step-runs/{id}/result           body StepResult
+    POST /internal/step-runs/{id}/usage            body UsageIn
+    POST /internal/step-runs/{id}/merged           body MergedIn
 """
 
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, JsonValue
+from pydantic import AwareDatetime, BaseModel, JsonValue
 
 from fledge.core import WorkItem
 
@@ -52,3 +55,18 @@ class StepResult(BaseModel):
     status: Literal["succeeded", "failed"]
     result: JsonValue = None
     error: str | None = None
+
+
+class UsageIn(BaseModel):
+    """What one agent turn consumed; the fields of fledge.harnesses.Usage."""
+
+    agent: str
+    model: str | None
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal | None
+
+
+class MergedIn(BaseModel):
+    at: AwareDatetime

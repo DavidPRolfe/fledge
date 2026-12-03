@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -114,9 +114,34 @@ def sandboxed(run: core.Run) -> None:
     integration_tests()
 
 
+MERGED_AT = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+MERGE_POLLS: list[datetime] = []
+
+
+@wait(poll_interval=timedelta(0))
+def landed(ctx: WaitContext) -> Verdict:
+    MERGE_POLLS.append(ctx.started_at)
+    ctx.record_merge(MERGED_AT)
+    return Passed()
+
+
+@workflow(trigger=_NoTrigger())
+def merge_then_tidy(run: core.Run) -> None:
+    for _ in until(landed(), max_rounds=1):
+        pass
+    open_pr("tidy")
+
+
 WORKFLOWS = {
     wf.name: wf
-    for wf in [two_steps, tolerant, until_green, until_eager_green, sandboxed]
+    for wf in [
+        two_steps,
+        tolerant,
+        until_green,
+        until_eager_green,
+        sandboxed,
+        merge_then_tidy,
+    ]
 }
 
 
@@ -699,3 +724,24 @@ async def test_one_broken_run_does_not_block_others(
     assert (await get_run(store, broken)).status == "running"
     assert await journal(store, broken) == []
     assert (await latest_call(store, healthy)).status == "running"
+
+
+async def test_a_wait_records_the_merge_time_and_a_restart_keeps_it(
+    store: Store, runner: FakeRunner
+) -> None:
+    MERGE_POLLS.clear()
+    run = await make_run(store, merge_then_tidy)
+    assert (await get_run(store, run)).merged_at is None
+
+    await orchestrator(store, runner).tick()
+
+    assert (await latest_call(store, run)).status == "succeeded"
+    assert (await get_run(store, run)).merged_at == MERGED_AT
+
+    # A restarted control plane replays the run from its journal: the wait's
+    # verdict is read from there, and the merge time from the run.
+    await orchestrator(store, runner).tick()
+
+    assert (await latest_call(store, run)).name == "open_pr"
+    assert len(MERGE_POLLS) == 1
+    assert (await get_run(store, run)).merged_at == MERGED_AT

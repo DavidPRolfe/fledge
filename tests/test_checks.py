@@ -39,6 +39,7 @@ from fledge.engine import (
     step,
     workflow,
 )
+from fledge.harnesses import Usage
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(
@@ -94,6 +95,10 @@ def drive(
     return engine.replay(flow, run, START, journal), calls
 
 
+def ignore_merge(at: datetime) -> None:
+    del at
+
+
 @dataclass
 class FakeContext:
     workspace: Path
@@ -108,6 +113,12 @@ class FakeContext:
 
     def claim_guidance(self) -> list[str]:
         return []
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        del agent, usage
+
+    def record_merge(self, at: datetime) -> None:
+        del at
 
 
 @check
@@ -304,13 +315,13 @@ def test_a_wait_polls_none_while_pending_and_json_once_settled(
     assert call.args == {"path": str(verdict), "since": START.isoformat()}
 
     verdict.write_text("pending")
-    assert call.poll(START) is None
+    assert call.poll(START, ignore_merge) is None
     verdict.write_text("passed")
-    assert call.poll(START) == PASSED
+    assert call.poll(START, ignore_merge) == PASSED
     verdict.write_text("stopped")
-    assert call.poll(START) == STOPPED
+    assert call.poll(START, ignore_merge) == STOPPED
     verdict.write_text("feedback")
-    assert call.poll(START) == {
+    assert call.poll(START, ignore_merge) == {
         "kind": "feedback",
         "items": [{"author": "12", "body": START.isoformat()}],
     }
@@ -338,7 +349,7 @@ def test_since_is_the_loop_start_then_when_feedback_was_recorded(
     first = suspended_wait(flow, journal, run)
     assert first.args["since"] == finished_at(0).isoformat()
     assert first.poll is not None
-    first_result = first.poll(START)
+    first_result = first.poll(START, ignore_merge)
     assert first_result == {
         "kind": "feedback",
         "items": [{"author": "12", "body": finished_at(0).isoformat()}],
@@ -353,7 +364,7 @@ def test_since_is_the_loop_start_then_when_feedback_was_recorded(
     second = suspended_wait(flow, journal, run)
     assert second.args["since"] == finished_at(1).isoformat()
     assert second.poll is not None
-    assert second.poll(START) == {
+    assert second.poll(START, ignore_merge) == {
         "kind": "feedback",
         "items": [{"author": "12", "body": finished_at(1).isoformat()}],
     }

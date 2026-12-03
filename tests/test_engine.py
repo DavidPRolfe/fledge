@@ -24,6 +24,7 @@ from fledge.engine import (
     step,
     workflow,
 )
+from fledge.harnesses import Usage
 
 START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 WORK = WorkItem(
@@ -104,6 +105,12 @@ class FakeContext:
 
     def claim_guidance(self) -> list[str]:
         return []
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        del agent, usage
+
+    def record_merge(self, at: datetime) -> None:
+        del at
 
 
 @dataclass(frozen=True)
