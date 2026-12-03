@@ -1,6 +1,7 @@
 """Response and request bodies of the public API, and how they are read from the store."""
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -37,6 +38,9 @@ class RunOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    merged_at: datetime | None
+    cost_usd: Decimal | None
+    """None when the run has no usage with a cost."""
 
 
 class CallOut(BaseModel):

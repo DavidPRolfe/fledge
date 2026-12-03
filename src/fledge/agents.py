@@ -165,6 +165,10 @@ def run_turn(
         )
         session_id = turn.session_id
         session_file.write_text(session_id)
+        # Recorded turn by turn, so that what earlier turns consumed is kept
+        # if a later one fails the step.
+        if turn.usage is not None:
+            ctx.record_usage(agent.name, turn.usage)
         guidance = ctx.claim_guidance()
         if not guidance:
             break

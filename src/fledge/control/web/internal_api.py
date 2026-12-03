@@ -8,7 +8,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from fledge.control.store import CallRow, Store, hash_token
-from fledge.wire import EventsIn, GuidanceClaim, StepResult, StepRunContext
+from fledge.harnesses import Usage
+from fledge.wire import (
+    EventsIn,
+    GuidanceClaim,
+    MergedIn,
+    StepResult,
+    StepRunContext,
+    UsageIn,
+)
 
 
 def _step_run_auth(store: Store) -> Callable[..., Awaitable[CallRow]]:
@@ -73,6 +81,25 @@ def internal_routes(store: Store) -> APIRouter:
     ) -> GuidanceClaim:
         claimed = await store.claim_guidance(step_run.run_id)
         return GuidanceClaim(bodies=[guidance.body for guidance in claimed])
+
+    @router.post("/usage", status_code=status.HTTP_204_NO_CONTENT)
+    async def record_usage(
+        step_run: Annotated[CallRow, Depends(authorized_step_run)], body: UsageIn
+    ) -> None:
+        usage = Usage(
+            model=body.model,
+            input_tokens=body.input_tokens,
+            cached_input_tokens=body.cached_input_tokens,
+            output_tokens=body.output_tokens,
+            cost_usd=body.cost_usd,
+        )
+        await store.record_usage(step_run.run_id, step_run.id, body.agent, usage)
+
+    @router.post("/merged", status_code=status.HTTP_204_NO_CONTENT)
+    async def record_merge(
+        step_run: Annotated[CallRow, Depends(authorized_step_run)], body: MergedIn
+    ) -> None:
+        await store.record_merge(step_run.run_id, body.at)
 
     @router.post("/result", status_code=status.HTTP_204_NO_CONTENT)
     async def report_result(

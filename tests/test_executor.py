@@ -23,8 +23,11 @@ WORKSPACE = Path("/workspace-under-test")
 
 STEPS_SOURCE = """\
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
 
 from fledge import Repo, Run, StepContext, step, workflow
+from fledge.harnesses import Usage
 
 from .shared import NoTrigger
 
@@ -58,6 +61,22 @@ def summarize(ctx: StepContext, repo: Repo, note: str) -> Summary:
 @step
 def explode(ctx: StepContext) -> None:
     raise ValueError("nothing works")
+
+
+@step
+def meter(ctx: StepContext) -> None:
+    ctx.record_usage(
+        "dev",
+        Usage(
+            model="claude-test",
+            input_tokens=1200,
+            cached_input_tokens=1000,
+            output_tokens=30,
+            cost_usd=Decimal("0.0123"),
+        ),
+    )
+    ctx.record_usage("dev", Usage(None, 5, 0, 1, None))
+    ctx.record_merge(datetime(2026, 11, 1, 12, 0, tzinfo=UTC))
 
 
 @workflow(trigger=NoTrigger())
@@ -127,7 +146,8 @@ class FakeControlPlane:
         if request.method == "POST" and path == f"{BASE}/guidance/claim":
             bodies, self.guidance = self.guidance, []
             return httpx.Response(200, json={"bodies": bodies})
-        if request.method == "POST" and path in {f"{BASE}/events", f"{BASE}/result"}:
+        posted = {"/events", "/result", "/usage", "/merged"}
+        if request.method == "POST" and path in {BASE + suffix for suffix in posted}:
             return httpx.Response(204)
         return httpx.Response(404)
 
@@ -184,6 +204,32 @@ def test_success_reports_the_typed_result_and_sends_token_on_every_call() -> Non
     assert {r.headers["Authorization"] for r in fake.requests} == {
         f"Bearer {CREDENTIAL}"
     }
+
+
+def test_usage_and_the_merge_time_are_posted_as_the_step_records_them() -> None:
+    fake = FakeControlPlane(context=context("meter", {}))
+
+    assert run_executor(fake) == 0
+
+    assert fake.bodies("/usage") == [
+        {
+            "agent": "dev",
+            "model": "claude-test",
+            "input_tokens": 1200,
+            "cached_input_tokens": 1000,
+            "output_tokens": 30,
+            "cost_usd": "0.0123",
+        },
+        {
+            "agent": "dev",
+            "model": None,
+            "input_tokens": 5,
+            "cached_input_tokens": 0,
+            "output_tokens": 1,
+            "cost_usd": None,
+        },
+    ]
+    assert fake.bodies("/merged") == [{"at": "2026-11-01T12:00:00Z"}]
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -25,11 +26,27 @@ class Turn:
 
 
 @dataclass(frozen=True)
+class Usage:
+    """What one turn consumed."""
+
+    model: str | None
+    input_tokens: int
+    """Every input token, including the cached ones."""
+    cached_input_tokens: int
+    """The input tokens that were read from a prompt cache."""
+    output_tokens: int
+    cost_usd: Decimal | None
+    """None when the harness reports tokens only."""
+
+
+@dataclass(frozen=True)
 class TurnResult:
     session_id: str
     final_message: str
     structured: JsonValue = None
     """The final answer as JSON when the turn had an output schema."""
+    usage: Usage | None = None
+    """None when the harness could not tell what the turn consumed."""
 
 
 @runtime_checkable

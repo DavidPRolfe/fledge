@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 CallKind = Literal["step", "wait"]
 
+WaitPoll = Callable[[datetime, Callable[[datetime], None]], JsonValue | None]
+"""Evaluates a wait once, given when the wait began and what to call with the
+time the run's pull request merged, if the wait finds that out."""
+
 
 class StepFailed(Exception):  # noqa: N818 - named for what a workflow author catches
     """A step raised in its container, timed out, or its container died."""
@@ -88,9 +92,8 @@ class PendingCall:
     sandbox: Sandbox
     entry: JournalEntry | None
     """The journal row if the call has already been started."""
-    poll: Callable[[datetime], JsonValue | None] | None
-    """For a wait: evaluates it once, given when the wait began. None means
-    it is still pending."""
+    poll: WaitPoll | None
+    """For a wait: evaluates it once. None means it is still pending."""
     poll_interval: timedelta | None = None
     """For a wait: how often to poll it, if not the control plane's interval."""
 
@@ -184,7 +187,7 @@ def record(  # noqa: PLR0913 - one argument per journal column
     args: dict[str, JsonValue],
     *,
     sandbox: Sandbox = NO_SANDBOX,
-    poll: Callable[[datetime], JsonValue | None] | None = None,
+    poll: WaitPoll | None = None,
     poll_interval: timedelta | None = None,
 ) -> JsonValue:
     """The recorded result of the workflow's next call, or suspend the run on it."""

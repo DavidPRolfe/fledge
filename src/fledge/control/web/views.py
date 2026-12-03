@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal, get_args
 from urllib.parse import urlencode
 from uuid import UUID
@@ -214,6 +215,10 @@ def _duration(start: datetime | None, end: datetime | None) -> str:
     if minutes:
         return f"{minutes}m {seconds:02d}s"
     return f"{seconds}s"
+
+
+def _cost(cost_usd: Decimal | None) -> str:
+    return "\N{EM DASH}" if cost_usd is None else f"${cost_usd:.2f}"
 
 
 def _pill(status: RunStatus | CallStatus) -> Element:
@@ -571,7 +576,10 @@ def _run_status(run: RunOut, view: _View) -> Element:
         "started": _time(run.started_at),
         "finished": _time(run.finished_at),
         "duration": _duration(run.started_at, run.finished_at),
+        "cost": _cost(run.cost_usd),
     }
+    if run.merged_at is not None:
+        facts["time to merge"] = _duration(run.created_at, run.merged_at)
     return div(
         "#run-status.card",
         hx_get=view.live_href(),

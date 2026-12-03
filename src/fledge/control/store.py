@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime
+from decimal import Decimal
 from types import TracebackType
 from typing import Literal, Self
 from uuid import UUID
@@ -16,6 +17,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from fledge.core import WorkItem
 from fledge.engine import CallKind
+from fledge.harnesses import Usage
 from fledge.triggers import Source
 
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
@@ -53,6 +55,10 @@ class RunRow:
     started_at: datetime | None
     finished_at: datetime | None
     snapshot_hash: str
+    merged_at: datetime | None
+    """When the run's pull request merged."""
+    cost_usd: Decimal | None
+    """What the run's agent turns cost in total. None when none reported a cost."""
 
     @property
     def work(self) -> WorkItem:
@@ -99,6 +105,22 @@ class Event:
 
 
 @dataclass(frozen=True)
+class UsageRow:
+    """What one agent turn consumed."""
+
+    id: UUID
+    run_id: UUID
+    call_id: UUID
+    agent: str
+    model: str | None
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal | None
+    at: datetime
+
+
+@dataclass(frozen=True)
 class Guidance:
     id: UUID
     run_id: UUID
@@ -142,10 +164,18 @@ def _columns(row_type: type) -> sql.Composed:
     return sql.SQL(", ").join(sql.Identifier(field.name) for field in fields(row_type))
 
 
-_RUN = _columns(RunRow)
+# A run's cost is not a column of runs but the sum over its usage rows, which
+# is NULL when none of them has a cost.
+_RUN = sql.SQL(", ").join(
+    sql.SQL("(SELECT sum(cost_usd) FROM usage WHERE run_id = runs.id) AS cost_usd")
+    if field.name == "cost_usd"
+    else sql.Identifier(field.name)
+    for field in fields(RunRow)
+)
 _CALL = _columns(CallRow)
 _EVENT = _columns(Event)
 _GUIDANCE = _columns(Guidance)
+_USAGE = _columns(UsageRow)
 _FILES = TypeAdapter(dict[str, str])
 
 
@@ -545,6 +575,47 @@ class Store:
                 (run_id, after, limit),
             )
             return await cur.fetchall()
+
+    async def record_usage(
+        self, run_id: UUID, call_id: UUID, agent: str, usage: Usage
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO usage (run_id, call_id, agent, model, input_tokens, "
+                "cached_input_tokens, output_tokens, cost_usd) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    run_id,
+                    call_id,
+                    agent,
+                    usage.model,
+                    usage.input_tokens,
+                    usage.cached_input_tokens,
+                    usage.output_tokens,
+                    usage.cost_usd,
+                ),
+            )
+
+    async def list_usage(self, run_id: UUID) -> list[UsageRow]:
+        """Oldest first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=class_row(UsageRow)) as cur,
+        ):
+            await cur.execute(
+                sql.SQL(
+                    "SELECT {} FROM usage WHERE run_id = %s ORDER BY at, id"
+                ).format(_USAGE),
+                (run_id,),
+            )
+            return await cur.fetchall()
+
+    async def record_merge(self, run_id: UUID, at: datetime) -> None:
+        """Set when the run's pull request merged. The latest report wins."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runs SET merged_at = %s WHERE id = %s", (at, run_id)
+            )
 
     async def add_guidance(
         self,

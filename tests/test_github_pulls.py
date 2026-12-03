@@ -31,7 +31,7 @@ from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, unti
 from fledge.control.store import CallRow
 from fledge.core import Repo, Run, WorkItem
 from fledge.engine import PendingCall, workflow
-from fledge.harnesses import Harness, Turn, TurnResult
+from fledge.harnesses import Harness, Turn, TurnResult, Usage
 
 CREDENTIAL = "ghp_test_credential"
 REPO = "/repos/acme/api"
@@ -91,6 +91,10 @@ def pull_request(repo: Repo) -> PullRequest:
     return PullRequest(repo, 5, "https://github.com/acme/api/pull/5")
 
 
+def ignore_merge(at: datetime) -> None:
+    del at
+
+
 @dataclass
 class FakeContext:
     workspace: Path
@@ -105,6 +109,7 @@ class FakeContext:
     )
     run_id: UUID = field(default_factory=uuid4)
     logs: list[str] = field(default_factory=list)
+    merges: list[datetime] = field(default_factory=list)
 
     def log(self, message: str) -> None:
         self.logs.append(message)
@@ -114,6 +119,12 @@ class FakeContext:
 
     def claim_guidance(self) -> list[str]:
         return []
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        del agent, usage
+
+    def record_merge(self, at: datetime) -> None:
+        self.merges.append(at)
 
     def harness(self, agent: str) -> Harness:
         raise KeyError(agent)
@@ -623,8 +634,13 @@ def test_merge_names_the_checked_out_commit(
     github = FakeGitHub()
     use_fake_github(monkeypatch, github)
 
-    merge.execute(FakeContext(repo.path), {"pr": pr_json(repo), "method": "rebase"})
+    ctx = FakeContext(repo.path)
+    before = datetime.now(UTC)
 
+    merge.execute(ctx, {"pr": pr_json(repo), "method": "rebase"})
+
+    [merged_at] = ctx.merges
+    assert before <= merged_at <= datetime.now(UTC)
     [request] = github.requests
     assert (request.method, request.url.path) == ("PUT", f"{REPO}/pulls/5/merge")
     assert json.loads(request.content) == {
@@ -1006,13 +1022,22 @@ def test_checks_green_reads_every_page_of_check_runs(repo: Repo) -> None:
     ],
 )
 def test_merged(repo: Repo, github: FakeGitHub, expected: object) -> None:
-    assert pulls.review_verdict(github.client(), pull_request(repo), SINCE) == expected
+    merges: list[datetime] = []
+
+    verdict = pulls.review_verdict(
+        github.client(), pull_request(repo), SINCE, merges.append
+    )
+
+    assert verdict == expected
+    # Only a merge is recorded, and with the time GitHub gives for it.
+    merged_at = [] if github.merged_at is None else [SINCE + timedelta(minutes=1)]
+    assert merges == merged_at
 
 
 def test_merged_asks_for_comments_since_the_loop_last_had_feedback(repo: Repo) -> None:
     github = FakeGitHub()
 
-    pulls.review_verdict(github.client(), pull_request(repo), SINCE)
+    pulls.review_verdict(github.client(), pull_request(repo), SINCE, ignore_merge)
 
     comment_requests = [r for r in github.requests if r.url.path.endswith("comments")]
     assert len(comment_requests) == 2
@@ -1160,9 +1185,9 @@ def test_checks_green_wait_polls_github_with_the_token(
     assert poll is not None
     assert outcome.call.kind == "wait"
     assert outcome.call.args["since"] == SINCE.isoformat()
-    assert poll(SINCE) is None
+    assert poll(SINCE, ignore_merge) is None
     github.check_runs = [check_run(1, "lint")]
-    assert poll(SINCE) == {"kind": "passed"}
+    assert poll(SINCE, ignore_merge) == {"kind": "passed"}
     assert tokens == [CREDENTIAL, CREDENTIAL]
 
 
@@ -1180,7 +1205,7 @@ def test_merged_wait_needs_a_token(repo: Repo) -> None:
     poll = outcome.call.poll
     assert poll is not None
     with pytest.raises(MissingTokenError, match="GITHUB_TOKEN"):
-        poll(SINCE)
+        poll(SINCE, ignore_merge)
 
 
 @pytest.mark.usefixtures("token")
@@ -1203,5 +1228,27 @@ def test_checks_green_gives_a_late_push_the_whole_grace_period(
     assert poll is not None
     # The loop last had feedback long ago (SINCE), but this wait only just
     # began, so CI that has not registered yet is still worth waiting for.
-    assert poll(datetime.now(UTC)) is None
-    assert poll(SINCE) == {"kind": "passed"}
+    assert poll(datetime.now(UTC), ignore_merge) is None
+    assert poll(SINCE, ignore_merge) == {"kind": "passed"}
+
+
+@pytest.mark.usefixtures("token")
+def test_merged_wait_records_when_github_says_it_merged(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo
+) -> None:
+    use_fake_github(monkeypatch, FakeGitHub(merged_at=AFTER, state="closed"))
+    pr = pull_request(repo)
+
+    @workflow(trigger=GitHubIssues("acme/api", "fledge"))
+    def gated(run: Run) -> None:
+        for _ in until(merged(pr), max_rounds=1):
+            pass
+
+    outcome = engine.replay(gated, Run(uuid4(), WORK), SINCE, [])
+
+    assert isinstance(outcome, engine.Suspended)
+    poll = outcome.call.poll
+    assert poll is not None
+    merges: list[datetime] = []
+    assert poll(SINCE, merges.append) == {"kind": "passed"}
+    assert merges == [SINCE + timedelta(minutes=1)]

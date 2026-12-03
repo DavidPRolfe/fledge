@@ -1,5 +1,6 @@
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -7,6 +8,7 @@ import pytest
 
 from fledge.core import WorkItem
 from fledge.git import GitError, clone_repo
+from fledge.harnesses import Usage
 
 GITHUB_CREDENTIAL = "ghp_test_credential"
 
@@ -81,6 +83,12 @@ class FakeContext:
 
     def claim_guidance(self) -> list[str]:
         return self.pending_guidance.pop(0) if self.pending_guidance else []
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        del agent, usage
+
+    def record_merge(self, at: datetime) -> None:
+        del at
 
 
 @pytest.mark.parametrize("with_token", [True, False])

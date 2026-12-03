@@ -159,6 +159,8 @@ class WaitContext:
     started_at: datetime
     """When this wait began. Later than `since` by however long the loop
     body took to act on the feedback."""
+    record_merge: Callable[[datetime], None]
+    """Call with when the run's pull request merged, to record it on the run."""
 
 
 @dataclass(frozen=True)
@@ -171,8 +173,10 @@ class _WaitCheck:
     def evaluate(self, since: datetime) -> Settled:
         run = engine.current_run()
 
-        def poll(started_at: datetime) -> JsonValue | None:
-            ctx = WaitContext(run, since, started_at)
+        def poll(
+            started_at: datetime, record_merge: Callable[[datetime], None]
+        ) -> JsonValue | None:
+            ctx = WaitContext(run, since, started_at, record_merge)
             verdict = self.fn(ctx, *self.args, **self.kwargs)
             if isinstance(verdict, Pending):
                 return None

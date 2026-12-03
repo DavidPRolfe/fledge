@@ -1,5 +1,7 @@
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
@@ -108,6 +110,16 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+TURN_USAGE: dict[str, JsonValue] = {
+    "agent": "dev",
+    "model": "claude-test",
+    "input_tokens": 1200,
+    "cached_input_tokens": 1000,
+    "output_tokens": 30,
+    "cost_usd": "0.625",
+}
+
+
 async def test_list_runs_newest_first(client: httpx.AsyncClient, store: Store) -> None:
     first = await make_run(store, external_id="1")
     second = await make_run(store, external_id="2")
@@ -209,6 +221,8 @@ async def test_guidance_cannot_be_sent_from_the_web_or_api(
         ("POST", "/events", {"events": []}),
         ("POST", "/guidance/claim", None),
         ("POST", "/result", {"status": "succeeded"}),
+        ("POST", "/usage", TURN_USAGE),
+        ("POST", "/merged", {"at": "2026-11-01T12:00:00Z"}),
     ],
 )
 @pytest.mark.parametrize(
@@ -235,6 +249,8 @@ async def test_internal_routes_require_the_step_token(
     assert refreshed.status == "running"
     [guidance] = await store.list_guidance(run.id)
     assert guidance.delivered_at is None
+    assert await store.list_usage(run.id) == []
+    assert (await store.get_run(run.id)) == run
 
 
 async def test_a_wait_has_no_token_to_authenticate_with(
@@ -718,3 +734,76 @@ async def test_runs_page_links_keep_the_filters(
     assert "51 runs" in html
     query = f"q=Run&amp;workflow=ticket_to_pr&amp;status=&amp;before={runs[1].id}"
     assert f'href="/runs?{query}">Older</a>' in html
+
+
+async def test_usage_is_stored_against_its_call_and_kept_when_the_step_fails(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    step, token = await make_step(store, run, name="dev")
+    base = f"/internal/step-runs/{step.id}"
+    tokens_only = {**TURN_USAGE, "model": None, "cost_usd": None}
+
+    for usage in [TURN_USAGE, tokens_only]:
+        response = await client.post(f"{base}/usage", json=usage, headers=bearer(token))
+        assert response.status_code == 204
+    failed = {"status": "failed", "error": "RuntimeError: turn 3 failed"}
+    response = await client.post(f"{base}/result", json=failed, headers=bearer(token))
+    assert response.status_code == 204
+
+    stored = await store.list_usage(run.id)
+    assert [
+        (u.call_id, u.agent, u.model, u.input_tokens, u.cached_input_tokens)
+        for u in stored
+    ] == [
+        (step.id, "dev", "claude-test", 1200, 1000),
+        (step.id, "dev", None, 1200, 1000),
+    ]
+    assert [(u.output_tokens, u.cost_usd) for u in stored] == [
+        (30, Decimal("0.625")),
+        (30, None),
+    ]
+    refreshed = await store.get_run(run.id)
+    assert refreshed is not None
+    assert refreshed.cost_usd == Decimal("0.625")
+
+
+async def test_run_page_shows_the_total_cost_and_the_time_to_merge(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    for index in range(2):
+        turn, turn_token = await make_step(store, run, index, "dev")
+        await client.post(
+            f"/internal/step-runs/{turn.id}/usage",
+            json=TURN_USAGE,
+            headers=bearer(turn_token),
+        )
+    step, token = await make_step(store, run, 2, "merge")
+    merged_at = run.created_at + timedelta(hours=1, minutes=5)
+    response = await client.post(
+        f"/internal/step-runs/{step.id}/merged",
+        json={"at": merged_at.isoformat()},
+        headers=bearer(token),
+    )
+    assert response.status_code == 204
+
+    html = (await client.get(f"/runs/{run.id}")).text
+
+    assert '<dt>cost</dt><dd class="mono">$1.25</dd>' in html
+    assert '<dt>time to merge</dt><dd class="mono">1h 05m</dd>' in html
+    detail = (await client.get(f"/api/runs/{run.id}")).json()["run"]
+    assert Decimal(detail["cost_usd"]) == Decimal("1.25")
+    assert detail["merged_at"] == merged_at.isoformat().replace("+00:00", "Z")
+
+
+async def test_run_page_shows_no_cost_or_time_to_merge_for_a_run_without_them(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+
+    html = (await client.get(f"/runs/{run.id}")).text
+
+    assert '<dt>cost</dt><dd class="mono">\N{EM DASH}</dd>' in html
+    assert "$0.00" not in html
+    assert "time to merge" not in html

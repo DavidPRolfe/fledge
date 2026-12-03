@@ -6,6 +6,7 @@ import socket
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -15,6 +16,7 @@ from pydantic import JsonValue
 
 from fledge import engine
 from fledge.core import WorkItem
+from fledge.harnesses import Usage
 from fledge.wire import (
     API_URL_ENV,
     READY_PORTS_ENV,
@@ -24,8 +26,10 @@ from fledge.wire import (
     EventIn,
     EventsIn,
     GuidanceClaim,
+    MergedIn,
     StepResult,
     StepRunContext,
+    UsageIn,
 )
 from fledge.workflows import load_workflows
 
@@ -79,6 +83,20 @@ class ControlPlane:
         response = self._request("POST", "/guidance/claim")
         return GuidanceClaim.model_validate(response.json()).bodies
 
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        body = UsageIn(
+            agent=agent,
+            model=usage.model,
+            input_tokens=usage.input_tokens,
+            cached_input_tokens=usage.cached_input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_usd=usage.cost_usd,
+        )
+        self._request("POST", "/usage", body.model_dump(mode="json"))
+
+    def record_merge(self, at: datetime) -> None:
+        self._request("POST", "/merged", MergedIn(at=at).model_dump(mode="json"))
+
     def report(self, result: StepResult) -> None:
         self._request("POST", "/result", result.model_dump(mode="json"))
 
@@ -123,6 +141,12 @@ class ExecutorContext:
 
     def claim_guidance(self) -> list[str]:
         return self.control_plane.claim_guidance()
+
+    def record_usage(self, agent: str, usage: Usage) -> None:
+        self.control_plane.record_usage(agent, usage)
+
+    def record_merge(self, at: datetime) -> None:
+        self.control_plane.record_merge(at)
 
 
 def wait_for_services(addresses: Sequence[str], policy: ReadyPolicy) -> None:

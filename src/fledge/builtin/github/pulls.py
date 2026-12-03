@@ -7,6 +7,7 @@ real client with api.client from GITHUB_TOKEN.
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -447,6 +448,8 @@ def merge(
     sha = git(pr.repo.path, "rev-parse", "HEAD")
     with api.client(api.token()) as client:
         merge_pull_request(client, pr, sha, method)
+    # GitHub's answer to a merge does not say when it happened.
+    ctx.record_merge(datetime.now(UTC))
     ctx.log(f"merged {pr.url} at {sha}")
 
 
@@ -649,10 +652,16 @@ def _review_feedback(
     return found
 
 
-def review_verdict(client: httpx.Client, pr: PullRequest, since: datetime) -> Verdict:
-    """What `merged` reports."""
+def review_verdict(
+    client: httpx.Client,
+    pr: PullRequest,
+    since: datetime,
+    record_merge: Callable[[datetime], None],
+) -> Verdict:
+    """What `merged` reports. Calls `record_merge` with when it merged."""
     state = _pull_request(client, pr)
     if state.merged_at is not None:
+        record_merge(state.merged_at)
         return Passed()
     if state.state == "closed":
         return Stopped()
@@ -684,4 +693,4 @@ def checks_green(ctx: WaitContext, pr: PullRequest) -> Verdict:
 def merged(ctx: WaitContext, pr: PullRequest) -> Verdict:
     """Passes when the pull request is merged; feedback for reviews and failures."""
     with api.client(api.token()) as client:
-        return review_verdict(client, pr, ctx.since)
+        return review_verdict(client, pr, ctx.since, ctx.record_merge)
