@@ -16,7 +16,7 @@ Coding rules are in [AGENTS.md](AGENTS.md).
 
 ## Running fledge from your checkout
 
-The control plane runs on your machine; steps still run in containers, using
+The control plane runs on your machine. Steps still run in containers and use
 your checkout's `src/`. Podman users can swap `docker` for `podman`.
 
 1. Start Postgres and build the step image once:

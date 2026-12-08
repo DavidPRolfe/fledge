@@ -6,11 +6,10 @@ nav_order: 4
 # Runs
 
 A run is one execution of a workflow for one ticket. The web view at
-<http://localhost:8000> opens on your workflows: each one with its runs in
-progress and the step each run is on. A workflow's page lists its runs in
+<http://localhost:8000> opens on a list of your workflows, each with its runs
+in progress and the step each run is on. A workflow's page lists its runs in
 progress and its finished runs. **All runs** searches every run by title or
-ticket number and filters by workflow and status; a filtered view's address
-can be bookmarked or shared.
+ticket number and filters by workflow and status.
 
 ## Start a run
 
@@ -62,5 +61,5 @@ removes the run's workspace. The branch and pull request stay as they are.
 ## Run more at once
 
 `FLEDGE_MAX_CONCURRENT_STEPS` sets how many containers run at the same time
-across all runs. The default is 1. Runs waiting on CI or review do not count,
-so raise it when you want several agents working in parallel.
+across all runs. The default is 1. Raise it when you want several agents
+working in parallel. Runs waiting on CI or review do not count towards it.

@@ -5,7 +5,7 @@ nav_order: 5
 
 # Extending
 
-Extensions are plain Python in the `workflows/` directory, next to the
+Extensions are Python code in the `workflows/` directory, next to the
 workflows that use them. Define them at module level and import them like any
 other code.
 
@@ -89,7 +89,8 @@ sandbox. When the check is only a command's exit status, use the built-in
 ## Waits
 
 A wait is a check that fledge polls instead of running in a container. Use
-one for anything that takes outside time: a deploy, an approval, a person.
+one for anything that finishes outside fledge, such as a deploy or an
+approval.
 
 ```python
 from datetime import UTC, datetime, timedelta
@@ -113,7 +114,7 @@ def preview_live(ctx: WaitContext, url: str) -> Verdict:
 
 Return `Pending()` to be polled again, `Passed()` or `Feedback(...)` to
 settle, or `Stopped()` to cancel the run. A wait that raises is polled again,
-so transient network errors need no handling.
+so you don't need to handle transient network errors.
 
 `WaitContext` has `run`, `started_at` (when this wait began) and `since` (when
 the surrounding `until` loop last yielded feedback). Use `since` to pick out
@@ -190,8 +191,8 @@ it in a [custom image](#custom-image) and add its API key's variable name to
 
 ## Triggers
 
-A trigger connects a ticket source. Write a small spec to declare in workflow
-code, and the trigger class it starts:
+A trigger connects a ticket source. Write a spec to declare in workflow code
+and the trigger class that the spec starts:
 
 ```python
 import os
