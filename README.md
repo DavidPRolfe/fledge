@@ -1,6 +1,6 @@
 # fledge
 
-[![CI](https://github.com/DavidPRolfe/fledge/actions/workflows/ci.yml/badge.svg)](https://github.com/DavidPRolfe/fledge/actions/workflows/ci.yml)
+[![CI](https://github.com/fledge-factory/fledge/actions/workflows/ci.yml/badge.svg)](https://github.com/fledge-factory/fledge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A software factory you write in plain Python. Fledge picks up tickets, runs
@@ -12,7 +12,7 @@ GitHub issues and pull requests, Claude Code and Codex work out of the box.
 Each of them sits behind an extension point, so the factory fits the systems
 you already run: if your tickets live in Linear, you add a Linear trigger.
 
-[Website](https://fledge.sh) · [Docs](https://davidprolfe.github.io/fledge/) · [Examples](examples/)
+[Website](https://fledge.sh) · [Docs](https://fledge-factory.github.io/fledge/) · [Examples](examples/)
 
 ## Quickstart
 
@@ -24,7 +24,7 @@ subscription.
 1. Clone fledge and generate a workflow for your repository:
 
    ```bash
-   git clone https://github.com/DavidPRolfe/fledge.git
+   git clone https://github.com/fledge-factory/fledge.git
    cd fledge
    uv run fledge init --repo owner/name
    ```
@@ -46,7 +46,7 @@ subscription.
    web view, with a live log of what the agent is doing. It ends with a pull
    request for you to review and merge.
 
-[Get started](https://davidprolfe.github.io/fledge/) covers token permissions
+[Get started](https://fledge-factory.github.io/fledge/) covers token permissions
 and using a Claude subscription in place of an API key.
 
 ## The workflow
@@ -76,7 +76,7 @@ def tickets(run: Run) -> None:
 ```
 
 Edit it and run `docker compose restart fledge`. From here you can
-[add a reviewer agent or a test gate](https://davidprolfe.github.io/fledge/workflows),
+[add a reviewer agent or a test gate](https://fledge-factory.github.io/fledge/workflows),
 give the agent a database to work against, or merge low-risk changes without a
 person, as [`examples/jev_automerge.py`](examples/jev_automerge.py) does.
 
@@ -127,18 +127,18 @@ implementations live next to the workflows that use them.
 
 | Part | Built in | Add your own |
 | --- | --- | --- |
-| [Triggers](https://davidprolfe.github.io/fledge/extending#triggers) | GitHub issues with a label, GitHub pull requests with passing checks | Any system you can poll for work: Linear, Jira, a queue |
-| [Harnesses](https://davidprolfe.github.io/fledge/extending#harnesses) | Claude Code, Codex, on an API key or a subscription | Any coding agent CLI that runs headless |
-| [Steps](https://davidprolfe.github.io/fledge/extending#steps) | Clone, push, open, comment on and merge a pull request | Any Python function, run in its own container |
-| [Checks](https://davidprolfe.github.io/fledge/extending#checks) | CI green, an agent's approval, a command exiting 0, merged | Anything that passes or returns feedback |
-| [Sandboxes](https://davidprolfe.github.io/fledge/workflows#sandboxes) | The bundled image | Databases and other services next to the agent, your own toolchain image |
+| [Triggers](https://fledge-factory.github.io/fledge/extending#triggers) | GitHub issues with a label, GitHub pull requests with passing checks | Any system you can poll for work: Linear, Jira, a queue |
+| [Harnesses](https://fledge-factory.github.io/fledge/extending#harnesses) | Claude Code, Codex, on an API key or a subscription | Any coding agent CLI that runs headless |
+| [Steps](https://fledge-factory.github.io/fledge/extending#steps) | Clone, push, open, comment on and merge a pull request | Any Python function, run in its own container |
+| [Checks](https://fledge-factory.github.io/fledge/extending#checks) | CI green, an agent's approval, a command exiting 0, merged | Anything that passes or returns feedback |
+| [Sandboxes](https://fledge-factory.github.io/fledge/workflows#sandboxes) | The bundled image | Databases and other services next to the agent, your own toolchain image |
 
 ## Documentation
 
-- [What's fledge?](https://davidprolfe.github.io/fledge/what-is-fledge): the pieces and what you can change.
-- [Workflows](https://davidprolfe.github.io/fledge/workflows): agents, gates, pull requests and sandboxes.
-- [Extending](https://davidprolfe.github.io/fledge/extending): custom steps, checks, harnesses and triggers.
-- [Reference](https://davidprolfe.github.io/fledge/reference): settings, credentials, CLI and HTTP API.
+- [What's fledge?](https://fledge-factory.github.io/fledge/what-is-fledge): the pieces and what you can change.
+- [Workflows](https://fledge-factory.github.io/fledge/workflows): agents, gates, pull requests and sandboxes.
+- [Extending](https://fledge-factory.github.io/fledge/extending): custom steps, checks, harnesses and triggers.
+- [Reference](https://fledge-factory.github.io/fledge/reference): settings, credentials, CLI and HTTP API.
 
 ## Contributing
 
