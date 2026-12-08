@@ -89,7 +89,7 @@ _HTMX_CONFIG = json.dumps(
 # of on the next poll.
 REFRESH_EVENT = "refresh"
 
-DOCS_URL = "https://davidprolfe.github.io/fledge/"
+DOCS_URL = "https://fledge-factory.github.io/fledge/"
 
 # Runs listed per workflow card on the home page, and in progress on a
 # workflow's page, before the rest are behind a link.

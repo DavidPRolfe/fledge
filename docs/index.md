@@ -28,7 +28,7 @@ You need:
 Clone fledge and generate a workflow for your repository:
 
 ```bash
-git clone https://github.com/DavidPRolfe/fledge.git
+git clone https://github.com/fledge-factory/fledge.git
 cd fledge
 uv run fledge init --repo owner/name
 ```
