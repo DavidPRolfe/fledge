@@ -2,7 +2,6 @@
 .venv
 .env
 .claude
-.mypy_cache
 .ruff_cache
 .pytest_cache
 __pycache__

@@ -10,10 +10,11 @@ kept in memory.
 import importlib
 import inspect
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from types import FunctionType
 from typing import Concatenate, Literal, Protocol, overload
 from uuid import UUID
 
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 CallKind = Literal["step", "wait"]
 
-WaitPoll = Callable[[datetime, Callable[[datetime], None]], JsonValue | None]
+WaitPoll = Callable[[datetime, Callable[[datetime], None]], JsonValue]
 """Evaluates a wait once, given when the wait began and what to call with the
 time the run's pull request merged, if the wait finds that out."""
 
@@ -214,8 +215,16 @@ def record(  # noqa: PLR0913 - one argument per journal column
     )
 
 
-def ref(obj: Callable[..., object] | type) -> str:
+def named(obj: Callable[..., object]) -> FunctionType | type:
+    """The function or class itself, which is what has a `__name__`."""
+    if not isinstance(obj, FunctionType | type):
+        raise TypeError(f"{obj!r} must be a function or a class")
+    return obj
+
+
+def ref(obj: Callable[..., object]) -> str:
     """Where a module-level function or class can be imported from."""
+    obj = named(obj)
     if "<locals>" in obj.__qualname__:
         raise TypeError(
             f"{obj.__qualname__} must be defined at module level, so that a "
@@ -240,7 +249,7 @@ def resolve_type(reference: str) -> type:
 
 
 def dump_args(
-    fn: Callable[..., object], args: tuple[object, ...], kwargs: dict[str, object]
+    fn: Callable[..., object], args: tuple[object, ...], kwargs: Mapping[str, object]
 ) -> dict[str, JsonValue]:
     """The call's arguments after `fn`'s context parameter, as JSON by name."""
     signature = inspect.signature(fn, eval_str=True)
@@ -258,18 +267,19 @@ def dump_args(
 
 
 def check_signature(fn: Callable[..., object]) -> None:
+    name = named(fn).__qualname__
     signature = inspect.signature(fn, eval_str=True)
     context, *parameters = signature.parameters.values()
     del context
     for parameter in parameters:
         if parameter.kind in {parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD}:
-            raise TypeError(f"{fn.__qualname__} cannot take *args or **kwargs")
+            raise TypeError(f"{name} cannot take *args or **kwargs")
         if parameter.annotation is parameter.empty:
             raise TypeError(
-                f"{fn.__qualname__} parameter {parameter.name!r} needs a type annotation"
+                f"{name} parameter {parameter.name!r} needs a type annotation"
             )
     if signature.return_annotation is signature.empty:
-        raise TypeError(f"{fn.__qualname__} needs a return annotation")
+        raise TypeError(f"{name} needs a return annotation")
 
 
 @dataclass(frozen=True)
@@ -284,7 +294,7 @@ class Step[**P, R]:
         check_signature(self.fn)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
-        return self.call_as(self.fn.__name__, self.sandbox, *args, **kwargs)
+        return self.call_as(named(self.fn).__name__, self.sandbox, *args, **kwargs)
 
     def call_as(
         self, name: str, sandbox: Sandbox, /, *args: P.args, **kwargs: P.kwargs
@@ -353,4 +363,4 @@ def step[**P, R](
 
 def workflow(*, trigger: TriggerSpec) -> Callable[[Callable[[Run], None]], Workflow]:
     """Make a function a workflow, named after the function."""
-    return lambda fn: Workflow(name=fn.__name__, trigger=trigger, fn=fn)
+    return lambda fn: Workflow(name=named(fn).__name__, trigger=trigger, fn=fn)

@@ -1,6 +1,6 @@
 """Checks, and the `until` gate that loops on their feedback."""
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Concatenate, Literal, Protocol, overload
@@ -167,7 +167,7 @@ class WaitContext:
 class _WaitCheck:
     fn: Callable[..., Verdict]
     args: tuple[object, ...]
-    kwargs: dict[str, object]
+    kwargs: Mapping[str, object]
     poll_interval: timedelta | None
 
     def evaluate(self, since: datetime) -> Settled:
@@ -175,7 +175,7 @@ class _WaitCheck:
 
         def poll(
             started_at: datetime, record_merge: Callable[[datetime], None]
-        ) -> JsonValue | None:
+        ) -> JsonValue:
             ctx = WaitContext(run, since, started_at, record_merge)
             verdict = self.fn(ctx, *self.args, **self.kwargs)
             if isinstance(verdict, Pending):
@@ -189,7 +189,7 @@ class _WaitCheck:
         }
         result = engine.record(
             "wait",
-            self.fn.__name__,
+            engine.named(self.fn).__name__,
             engine.ref(self.fn),
             recorded,
             poll=poll,

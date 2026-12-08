@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Iterator
 
 import psycopg
+import psycopg.conninfo
 import pytest
 from psycopg import sql
 

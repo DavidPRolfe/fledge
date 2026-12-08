@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Rules for coding agents working in this repo. Anything a tool can check is
-checked by Ruff, mypy and pre-commit (config in `pyproject.toml` and
+checked by Ruff, ty and pre-commit (config in `pyproject.toml` and
 `.pre-commit-config.yaml`). This file covers what tools can't check.
 
 ## Commands
