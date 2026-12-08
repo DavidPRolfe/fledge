@@ -163,6 +163,7 @@ async def test_snapshot_loader_returns_the_stored_snapshots_workflow(
             await loader.workflow(snapshot_hash(FILES), "missing")
 
 
+@pytest.mark.anyio
 async def test_snapshot_loader_reports_an_unimportable_snapshot(
     database_url: str,
 ) -> None:
