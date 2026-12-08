@@ -8,10 +8,9 @@ coding agents on them in containers, and follows each change until it is
 merged. The workflow is a Python function, so the loops, branches and gates
 are ordinary code.
 
-GitHub issues and pull requests, Linear issues, Claude Code and Codex work out
-of the box.
+GitHub issues and pull requests, Claude Code and Codex work out of the box.
 Each of them sits behind an extension point, so the factory fits the systems
-you already run: if your tickets live in Jira, you add a Jira trigger.
+you already run: if your tickets live somewhere else, you add a trigger for it.
 
 [Website](https://fledge.sh) · [Docs](https://fledge-factory.github.io/fledge/) · [Examples](examples/)
 
@@ -128,7 +127,7 @@ implementations live next to the workflows that use them.
 
 | Part | Built in | Add your own |
 | --- | --- | --- |
-| [Triggers](https://fledge-factory.github.io/fledge/extending#triggers) | GitHub issues with a label, GitHub pull requests with passing checks, Linear issues with a label | Any system you can poll for work: Jira, a queue |
+| [Triggers](https://fledge-factory.github.io/fledge/extending#triggers) | For example, GitHub or Linear issues with a label | Any system you can poll for work |
 | [Harnesses](https://fledge-factory.github.io/fledge/extending#harnesses) | Claude Code, Codex, on an API key or a subscription | Any coding agent CLI that runs headless |
 | [Steps](https://fledge-factory.github.io/fledge/extending#steps) | Clone, push, open, comment on and merge a pull request | Any Python function, run in its own container |
 | [Checks](https://fledge-factory.github.io/fledge/extending#checks) | CI green, an agent's approval, a command exiting 0, merged | Anything that passes or returns feedback |
