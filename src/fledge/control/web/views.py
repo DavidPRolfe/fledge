@@ -68,6 +68,7 @@ from fledge.control.web.schemas import (
     RunDetail,
     RunOut,
 )
+from fledge.control.web.workflow_metrics import WINDOW_LABEL, WorkflowMetrics, tiles
 
 HTMX_URL = "https://unpkg.com/htmx.org@2.0.11/dist/htmx.min.js"
 HTMX_INTEGRITY = (
@@ -383,9 +384,11 @@ def workflow_page(
     *,
     show_all: bool,
     finished: RunList,
+    metrics: WorkflowMetrics,
 ) -> Element:
     shown = active if show_all else active[:_ACTIVE_SHOWN]
     path = f"/workflows/{name}"
+    merges = metrics.merged > 0
     return _page(
         f"{name} · fledge",
         [
@@ -393,11 +396,19 @@ def workflow_page(
                 a(href="/")["Workflows"], f" / {name}"
             ],
             h1(".workflow-title")[name],
+            h2[WINDOW_LABEL],
+            tiles(metrics),
             h2["In progress ", span(".muted")[str(len(active))]],
             div(".card.flush")[
                 table(".run-table")[
                     thead[
-                        tr[th["Status"], th["Run"], th["Current step"], th["Started"]]
+                        tr[
+                            th["Status"],
+                            th["Run"],
+                            th["Current step"],
+                            th["Cost"],
+                            th["Started"],
+                        ]
                     ],
                     tbody[
                         [
@@ -407,11 +418,12 @@ def workflow_page(
                                     _run_link(item.run), _source(item.run)
                                 ],
                                 td(".mono")[_step(item)],
+                                td(".mono")[_cost(item.run.cost_usd)],
                                 td(".mono")[_time(item.run.created_at)],
                             ]
                             for item in shown
                         ]
-                        or tr[td(".muted", colspan="4")["No runs in progress."]]
+                        or tr[td(".muted", colspan="5")["No runs in progress."]]
                     ],
                 ],
                 len(shown) < len(active)
@@ -426,13 +438,29 @@ def workflow_page(
             ],
             div(".card.flush")[
                 table(".run-table")[
-                    thead[tr[th["Status"], th["Run"], th["Finished"], th["Duration"]]],
+                    thead[
+                        tr[
+                            th["Status"],
+                            th["Run"],
+                            th["Cost"],
+                            merges and th["Time to merge"],
+                            th["Finished"],
+                            th["Duration"],
+                        ]
+                    ],
                     tbody[
                         [
                             tr[
                                 td[_pill(item.run.status)],
                                 td(".title-cell")[
                                     _run_link(item.run), _source(item.run)
+                                ],
+                                td(".mono")[_cost(item.run.cost_usd)],
+                                merges
+                                and td(".mono")[
+                                    _duration(item.run.created_at, item.run.merged_at)
+                                    if item.run.merged_at is not None
+                                    else "\N{EM DASH}"
                                 ],
                                 td(".mono")[_time(item.run.finished_at)],
                                 td(".mono")[
@@ -441,7 +469,11 @@ def workflow_page(
                             ]
                             for item in finished.items
                         ]
-                        or tr[td(".muted", colspan="4")["No finished runs yet."]]
+                        or tr[
+                            td(".muted", colspan="6" if merges else "5")[
+                                "No finished runs yet."
+                            ]
+                        ]
                     ],
                 ],
                 _pager(finished, path, {}),

@@ -20,7 +20,7 @@ from fledge.control.store import (
     Store,
     TerminalRunStatus,
 )
-from fledge.control.web import views
+from fledge.control.web import views, workflow_metrics
 from fledge.control.web.run_metrics import RunMetrics
 from fledge.control.web.schemas import (
     CallOut,
@@ -114,6 +114,9 @@ def _list_routes(store: Store) -> APIRouter:
                 await _items(store, runs),
                 show_all=active == "all",
                 finished=await _run_list(store, page),
+                metrics=await store.workflow_metrics(
+                    name, datetime.now(UTC) - workflow_metrics.WINDOW
+                ),
             )
         )
 
