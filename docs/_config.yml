@@ -3,7 +3,7 @@ description: An open source, modular software factory.
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 
 aux_links:
-  GitHub: https://github.com/DavidPRolfe/fledge
+  GitHub: https://github.com/fledge-factory/fledge
 
 # Renders ```mermaid code blocks.
 mermaid:

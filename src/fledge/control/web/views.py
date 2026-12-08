@@ -60,6 +60,7 @@ from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 from fledge import engine
 from fledge.agents import AgentRef, Review, TurnOutput, run_turn
 from fledge.control.store import CallStatus, RunStatus
+from fledge.control.web import run_metrics
 from fledge.control.web.schemas import (
     CallOut,
     EventOut,
@@ -90,7 +91,7 @@ _HTMX_CONFIG = json.dumps(
 # of on the next poll.
 REFRESH_EVENT = "refresh"
 
-DOCS_URL = "https://davidprolfe.github.io/fledge/"
+DOCS_URL = "https://fledge-factory.github.io/fledge/"
 
 # Runs listed per workflow card on the home page, and in progress on a
 # workflow's page, before the rest are behind a link.
@@ -770,7 +771,13 @@ def _thread(
     ]
 
 
-def _calls_list(calls: Sequence[CallOut], view: _View, *, oob: bool) -> Element:
+def _calls_list(
+    calls: Sequence[CallOut],
+    view: _View,
+    costs: Mapping[UUID, Decimal | None],
+    *,
+    oob: bool,
+) -> Element:
     turns = {t.call.id: t for t in agent_turns(calls)}
     rows = []
     for call in calls:
@@ -788,6 +795,11 @@ def _calls_list(calls: Sequence[CallOut], view: _View, *, oob: bool) -> Element:
                     _pill(call.status) if turn is None else _badge(turn),
                     " ",
                     span(".mono.muted")[_duration(call.started_at, call.finished_at)],
+                    (
+                        [" ", span(".mono.call-cost")[_cost(costs[call.id])]]
+                        if call.id in costs
+                        else None
+                    ),
                 ],
                 (
                     div(".call-result.mono")[_link_or_text(call.result)]
@@ -835,7 +847,10 @@ def _cursor(events: Sequence[EventOut], after: int) -> int:
 
 
 def run_page(
-    detail: RunDetail, events: Sequence[EventOut], agent: str | None
+    detail: RunDetail,
+    events: Sequence[EventOut],
+    agent: str | None,
+    metrics: run_metrics.RunMetrics,
 ) -> Element:
     """The run page, showing `agent`'s conversation, or the default agent's."""
     run = detail.run
@@ -855,6 +870,7 @@ def run_page(
             p(".run-source")[_source(run)],
             _run_status(run, view),
             p("#cancel-message.error"),
+            run_metrics.breakdown(detail.calls, metrics),
             div(".run-grid")[
                 nav(".agents-pane.card.flush", aria_label="Agents")[
                     h2["Agents"], _agent_list(turns, view, oob=False)
@@ -863,7 +879,14 @@ def run_page(
                 div(".side-pane")[
                     section[
                         h2["Calls"],
-                        div(".card.flush")[_calls_list(detail.calls, view, oob=False)],
+                        div(".card.flush")[
+                            _calls_list(
+                                detail.calls,
+                                view,
+                                run_metrics.call_costs(metrics.usage),
+                                oob=False,
+                            )
+                        ],
                     ],
                     section[
                         h2["Guidance"],
@@ -879,12 +902,14 @@ def run_page(
     )
 
 
-def run_live(
+def run_live(  # noqa: PLR0913 - one argument per thing the poll carries
     detail: RunDetail,
     events: Sequence[EventOut],
     after: int,
     agent: str | None,
     shown_turns: int,
+    *,
+    metrics: run_metrics.RunMetrics,
 ) -> Node:
     """What the polling element receives: itself, plus out-of-band updates.
 
@@ -912,7 +937,10 @@ def run_live(
     return fragment[
         _run_status(detail.run, view),
         _agent_list(turns, view, oob=True),
-        _calls_list(detail.calls, view, oob=True),
+        run_metrics.live(detail.calls, metrics),
+        _calls_list(
+            detail.calls, view, run_metrics.call_costs(metrics.usage), oob=True
+        ),
         _guidance_list(detail.guidance, oob=True),
         div(hx_swap_oob="beforeend:#events")[_event_lines(events)],
         updates,
