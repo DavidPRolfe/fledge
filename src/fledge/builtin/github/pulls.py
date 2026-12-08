@@ -373,8 +373,13 @@ def checkout_pull_request(ctx: StepContext, work: WorkItem) -> PullRequest:
     return PullRequest(repo, number, state.html_url)
 
 
-def _comment_marker(key: str) -> str:
-    return f"<!-- fledge:{key} -->"
+def _comment_marker(key: str | None) -> str:
+    return "<!-- fledge -->" if key is None else f"<!-- fledge:{key} -->"
+
+
+# Fledge's own comments are told apart by this marker rather than by author:
+# the token is often the reviewer's own, and their comments must still count.
+_FLEDGE_MARKER = re.compile(r"<!-- fledge(?::[\w.-]+)? -->")
 
 
 def post_comment(
@@ -382,14 +387,14 @@ def post_comment(
 ) -> None:
     owner, name = _github_repo(pr.repo.url)
     issues = f"/repos/{owner}/{name}/issues"
-    if key is None:
-        response = client.post(f"{issues}/{pr.number}/comments", json={"body": body})
-        response.raise_for_status()
-        return
-    if not _COMMENT_KEY.fullmatch(key):
+    if key is not None and not _COMMENT_KEY.fullmatch(key):
         raise ValueError(f"key must be letters, digits, '.', '_' or '-', got {key!r}")
     marker = _comment_marker(key)
     marked = f"{body}\n\n{marker}"
+    if key is None:
+        response = client.post(f"{issues}/{pr.number}/comments", json={"body": marked})
+        response.raise_for_status()
+        return
     response = client.get("/user")
     response.raise_for_status()
     own_login = api.User.model_validate_json(response.content).login
@@ -676,14 +681,11 @@ def review_verdict(
         return Passed()
     if state.state == "closed":
         return Stopped()
-    response = client.get("/user")
-    response.raise_for_status()
-    own_login = api.User.model_validate_json(response.content).login
     human = sorted(
         (
             (at, user.login, body)
             for at, user, body in _review_feedback(client, pr, since)
-            if user.type != "Bot" and user.login != own_login
+            if user.type != "Bot" and not _FLEDGE_MARKER.search(body)
         ),
         key=lambda found: found[0],
     )
