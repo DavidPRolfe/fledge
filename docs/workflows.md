@@ -173,6 +173,22 @@ def label_size(run: Run) -> None:
 [`examples/jev_automerge.py`](https://github.com/fledge-factory/fledge/blob/main/examples/jev_automerge.py)
 rates each pull request's risk in a custom step and merges the low-risk ones.
 
+### Linear issues
+
+`LinearIssues(team="ENG", label="fledge", repo="owner/name")` starts a run for
+each unfinished issue of the Linear team with key `ENG` that carries the
+label. The run works in the GitHub repository `repo`, and comments people add
+to the Linear issue reach the agent as guidance. Set `LINEAR_API_KEY` to a
+Linear API key.
+
+```python
+from fledge.builtin.triggers import LinearIssues
+
+
+@workflow(trigger=LinearIssues(team="ENG", label="fledge", repo="owner/name"))
+def linear_tickets(run: Run) -> None: ...
+```
+
 ## Sandboxes
 
 A sandbox adds services and environment variables to a container. Give one to
