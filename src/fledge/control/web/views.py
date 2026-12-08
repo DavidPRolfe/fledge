@@ -867,6 +867,12 @@ def run_page(
     return _page(
         f"{run.title} - fledge",
         [
+            nav(".breadcrumb.mono", aria_label="Breadcrumb")[
+                a(href="/")["Workflows"],
+                " / ",
+                a(href=f"/workflows/{run.workflow}")[run.workflow],
+                f" / {run.title}",
+            ],
             h1[run.title],
             p(".run-source")[_source(run)],
             _run_status(run, view),

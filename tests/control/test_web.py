@@ -472,6 +472,17 @@ async def test_run_page_renders_calls_and_guidance(
     assert 'id="cancel" type="button">' in html
 
 
+async def test_run_page_links_back_to_its_workflow(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+
+    html = (await client.get(f"/runs/{run.id}")).text
+
+    assert '<a href="/">Workflows</a>' in html
+    assert f'<a href="/workflows/{run.workflow}">{run.workflow}</a> / ' in html
+
+
 async def test_run_page_hides_cancel_for_finished_run(
     client: httpx.AsyncClient, store: Store
 ) -> None:
