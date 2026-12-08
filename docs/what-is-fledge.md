@@ -29,9 +29,8 @@ def tickets(run: Run) -> None:
 
 ## Follow a change
 
-1. A **trigger** finds work. For example, a built-in one watches a GitHub
-   repository for issues with a label. This walk-through follows a GitHub
-   issue.
+1. A **trigger** finds work. This walk-through uses the GitHub trigger, which
+   watches a repository for issues with a label.
 2. Each issue starts a **run** of the workflow.
 3. The workflow calls **steps** and prompts **agents**. Each call runs in its
    own container, and all of a run's containers share a workspace holding the

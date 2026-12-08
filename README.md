@@ -5,10 +5,10 @@
 
 Fledge is a software factory you write in Python. It picks up tickets, runs
 coding agents on them in containers, and follows each change until it is
-merged. A workflow is a Python function, and its loops, branches and gates are
-regular Python.
+merged. Workflows are regular Python functions.
 
-Fledge comes with triggers and harnesses for common tools, such as GitHub
+Fledge comes with [triggers](src/fledge/builtin/triggers) and
+[harnesses](src/fledge/builtin/harnesses) for common tools, such as GitHub
 issues and Claude Code. If your tickets live somewhere else or you use a
 different agent, you can write your own.
 
@@ -106,19 +106,14 @@ flowchart LR
     engine <--> db
 ```
 
-- `fledge serve` is one process backed by Postgres. It polls triggers,
-  advances runs, starts containers and serves the web view, and it runs on
-  your own infrastructure.
-- Every step and agent turn runs in its own short-lived container. A run's
-  containers share a workspace that holds the cloned repository and each
-  agent's session.
+- `fledge serve` is one process backed by Postgres, and it runs on your own
+  infrastructure.
+- A run's containers share a workspace that holds the cloned repository and
+  each agent's session.
 - Runs advance by replay. Fledge calls the workflow function again from the
   top and returns recorded results for the calls that already finished. A run
-  resumes after a restart. A run waiting on CI or a reviewer holds no
-  container, which means a pull request can sit in review for days.
-- Gates are `until` loops over a check, such as an agent's review, a test
-  command, CI, or the pull request being merged. A check either passes or
-  returns feedback, and the loop body hands the feedback to an agent.
+  resumes after a restart, and a run waiting on CI or a reviewer holds no
+  container.
 
 ## Extension points
 

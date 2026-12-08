@@ -9,8 +9,7 @@ A run is one execution of a workflow for one ticket. The web view at
 <http://localhost:8000> opens on a list of your workflows, each with its runs
 in progress and the step each run is on. A workflow's page lists its runs in
 progress and its finished runs. **All runs** searches every run by title or
-ticket number and filters by workflow and status. You can bookmark or share
-the address of a filtered view.
+ticket number and filters by workflow and status.
 
 ## Start a run
 
