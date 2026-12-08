@@ -224,6 +224,10 @@ from fledge.builtin.triggers import LinearIssues
 def linear_tickets(run: Run) -> None: ...
 ```
 
+[`examples/linear_bug_fixes.py`](https://github.com/fledge-factory/fledge/blob/main/examples/linear_bug_fixes.py)
+opens a pull request for each issue labelled Bug, answers reviews and failing
+checks, and merges once a reviewer approves.
+
 ## Sandboxes
 
 A sandbox adds services and environment variables to a container. Give one to
