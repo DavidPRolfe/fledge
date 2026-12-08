@@ -43,7 +43,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(store)
+    app = create_app(store, {})
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -694,6 +694,21 @@ async def test_workflow_page_caps_runs_in_progress_and_pages_finished_ones(
     assert "Done 00" in last_page
     assert "Done 01" not in last_page
     assert f'?after={finished[0].id}">Newer</a>' in last_page
+
+
+async def test_loaded_workflow_without_runs_is_listed_and_has_a_page(
+    store: Store,
+) -> None:
+    app = create_app(store, {"tickets": "watching acme/api for issues labelled fledge"})
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        html = (await client.get("/")).text
+        page = await client.get("/workflows/tickets")
+
+    assert "tickets" in html
+    assert "no runs yet" in html
+    assert "watching acme/api for issues labelled fledge" in html
+    assert page.status_code == 200
 
 
 async def test_unknown_workflow_page_is_404(client: httpx.AsyncClient) -> None:

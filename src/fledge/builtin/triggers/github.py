@@ -257,6 +257,10 @@ class GitHubIssues:
     def source(self) -> Source:
         return _SOURCE
 
+    @property
+    def description(self) -> str:
+        return f"watching {self.repo} for issues labelled {self.label}"
+
     def start(self) -> GitHubIssuesTrigger:
         return GitHubIssuesTrigger(self.repo, self.label)
 
@@ -383,6 +387,11 @@ class GitHubPullRequests:
     @property
     def source(self) -> Source:
         return _PULL_REQUEST_SOURCE
+
+    @property
+    def description(self) -> str:
+        labelled = f" labelled {self.label}" if self.label is not None else ""
+        return f"watching {self.repo} for pull requests{labelled}"
 
     def start(self) -> GitHubPullRequestsTrigger:
         return GitHubPullRequestsTrigger(self.repo, self.label, self.checks)

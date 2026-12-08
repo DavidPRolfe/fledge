@@ -320,9 +320,13 @@ def _workflow_card(name: str, items: Sequence[RunItem]) -> Element:
 
 
 def workflows_page(
-    active: Sequence[RunItem], last_run: Mapping[str, datetime]
+    active: Sequence[RunItem],
+    last_run: Mapping[str, datetime],
+    triggers: Mapping[str, str],
 ) -> Element:
     by_workflow: dict[str, list[RunItem]] = {name: [] for name in last_run}
+    for name in triggers:
+        by_workflow.setdefault(name, [])
     for item in active:
         by_workflow.setdefault(item.run.workflow, []).append(item)
     busy = sorted(
@@ -351,7 +355,13 @@ def workflows_page(
                         li[
                             a(href=f"/workflows/{name}")[
                                 span(".mono")[name],
-                                span(".muted")["last run ", _time(last_run[name])],
+                                span(".muted")[
+                                    "last run ",
+                                    _time(last_run[name]),
+                                ]
+                                if name in last_run
+                                else span(".muted")["no runs yet"],
+                                name in triggers and span(".muted")[triggers[name]],
                             ]
                         ]
                         for name in idle
