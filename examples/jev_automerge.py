@@ -1,10 +1,11 @@
 """Merges pull requests that Jev rates as low risk.
 
-The workflow runs once per commit of a pull request that is out of draft with
-passing checks. Jev, TypeSafe AI's System One model, rates the change. The
-workflow keeps one comment on the pull request up to date with the rating, and
-merges when the rating is low and Jev is confident. Anything else, including a
-change too large for Jev to read, is left for a person to review.
+One run follows each pull request from the first commit that is out of draft
+with passing checks. Jev, TypeSafe AI's System One model, rates the change, and
+rates it again after every push that passes its checks. The workflow keeps one
+comment on the pull request up to date with the rating, and merges when the
+rating is low and Jev is confident. Anything else, including a change too
+large for Jev to read, is left for a person to review.
 
 Jev is called from `assess_risk`, a custom step. Add TYPESAFE_API_KEY to
 `.env` and to FLEDGE_STEP_SECRETS so the step can read it.
@@ -17,7 +18,13 @@ import httpx
 from pydantic import BaseModel, JsonValue
 
 from fledge import Run, StepContext, step, workflow
-from fledge.builtin.github import PullRequest, checkout_pull_request, comment, merge
+from fledge.builtin.github import (
+    PullRequest,
+    checkout_pull_request,
+    comment,
+    each_push,
+    merge,
+)
 from fledge.builtin.triggers import GitHubPullRequests
 from fledge.git import git
 
@@ -171,12 +178,13 @@ def explain(assessment: Assessment, *, merging: bool) -> str:
 @workflow(trigger=GitHubPullRequests(repo="owner/name"))
 def jev_automerge(run: Run) -> None:
     pr = checkout_pull_request(run.work)
-    assessment = assess_risk(pr)
-    if assessment is None:
-        comment(pr, TOO_LARGE, key="risk")
-        return
+    for _ in each_push(pr):
+        assessment = assess_risk(pr)
+        if assessment is None:
+            comment(pr, TOO_LARGE, key="risk")
+            continue
 
-    merging = assessment.level == "low" and assessment.confidence >= MIN_CONFIDENCE
-    comment(pr, explain(assessment, merging=merging), key="risk")
-    if merging:
-        merge(pr)
+        merging = assessment.level == "low" and assessment.confidence >= MIN_CONFIDENCE
+        comment(pr, explain(assessment, merging=merging), key="risk")
+        if merging:
+            merge(pr)

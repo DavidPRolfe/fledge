@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from fledge.builtin.github.pulls import Checks
 from fledge.builtin.triggers import GitHubPullRequests
 from fledge.builtin.triggers.github import GitHubPullRequestsTrigger
 from fledge.core import WorkItem
@@ -19,9 +20,14 @@ def github_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 
 
-def make_trigger(handler: Handler) -> GitHubPullRequestsTrigger:
+def make_trigger(
+    handler: Handler, label: str | None = None, checks: Checks = "passing"
+) -> GitHubPullRequestsTrigger:
     return GitHubPullRequestsTrigger(
-        repo="acme/widgets", transport=httpx.MockTransport(handler)
+        repo="acme/widgets",
+        label=label,
+        checks=checks,
+        transport=httpx.MockTransport(handler),
     )
 
 
@@ -49,7 +55,7 @@ def page(pulls: list[dict[str, object]], cursor: str | None = None) -> httpx.Res
 
 def work_item(number: int) -> WorkItem:
     return WorkItem(
-        external_id=f"{number}@{SHA}",
+        external_id=str(number),
         title=f"Pull {number}",
         body="text",
         url=f"https://github.com/acme/widgets/pull/{number}",
@@ -68,6 +74,12 @@ def test_spec_starts_a_trigger_for_pull_requests() -> None:
 def test_spec_refuses_a_malformed_repo() -> None:
     with pytest.raises(ValueError, match="owner/name"):
         GitHubPullRequests(repo="widgets")
+
+
+@pytest.mark.parametrize("label", ["", "a,b"])
+def test_spec_refuses_a_malformed_label(label: str) -> None:
+    with pytest.raises(ValueError, match="label"):
+        GitHubPullRequests(repo="acme/widgets", label=label)
 
 
 def test_poll_returns_ready_pull_requests_with_passing_checks_from_every_page() -> None:
@@ -89,9 +101,41 @@ def test_poll_returns_ready_pull_requests_with_passing_checks_from_every_page() 
 
     assert items == [work_item(1), work_item(5)]
     assert variables == [
-        {"owner": "acme", "name": "widgets", "after": None},
-        {"owner": "acme", "name": "widgets", "after": "cursor-1"},
+        {"owner": "acme", "name": "widgets", "labels": None, "after": None},
+        {"owner": "acme", "name": "widgets", "labels": None, "after": "cursor-1"},
     ]
+
+
+def test_poll_asks_only_for_pull_requests_carrying_the_label() -> None:
+    sent: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert "labels: $labels" in body["query"]
+        sent.append(body["variables"])
+        return page([pull(1)])
+
+    items = make_trigger(handler, label="dependencies").poll()
+
+    assert items == [work_item(1)]
+    assert [variables["labels"] for variables in sent] == [["dependencies"]]
+
+
+def test_poll_with_any_checks_returns_each_ready_pull_request_once() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return page(
+            [
+                pull(1),
+                pull(2, draft=True),
+                pull(3, "PENDING"),
+                pull(4, "FAILURE"),
+                pull(5, None),
+            ]
+        )
+
+    items = make_trigger(handler, checks="any").poll()
+
+    assert items == [work_item(n) for n in (1, 3, 4, 5)]
 
 
 def test_poll_raises_what_graphql_reports() -> None:
@@ -116,7 +160,7 @@ def test_poll_guidance_reads_the_pull_request_conversation() -> None:
         }
         return httpx.Response(200, json=[comment])
 
-    comments = make_trigger(handler).poll_guidance(f"5@{SHA}", since)
+    comments = make_trigger(handler).poll_guidance("5", since)
 
     assert comments == [Comment(external_id="2", author="alice", body="looks risky")]
     assert seen[0].url.path == "/repos/acme/widgets/issues/5/comments"

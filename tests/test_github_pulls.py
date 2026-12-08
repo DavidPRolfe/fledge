@@ -18,6 +18,7 @@ from fledge.builtin.github import (
     checkout_pull_request,
     checks_green,
     comment,
+    each_push,
     mark_ready,
     merge,
     merged,
@@ -496,7 +497,7 @@ def pr_json(repo: Repo) -> dict[str, JsonValue]:
 
 
 @pytest.mark.usefixtures("token")
-def test_checkout_pull_request_checks_out_the_commit_of_a_fork(
+def test_checkout_pull_request_checks_out_the_head_of_a_fork(
     monkeypatch: pytest.MonkeyPatch, repo: Repo, tmp_path: Path
 ) -> None:
     sha = git(repo.path, "rev-parse", "HEAD")
@@ -506,7 +507,7 @@ def test_checkout_pull_request_checks_out_the_commit_of_a_fork(
         f'[url "{tmp_path / "origin.git"}"]\n\tinsteadOf = {url}\n'
     )
     use_fake_github(monkeypatch, FakeGitHub())
-    work = replace(FakeContext(tmp_path).work, external_id=f"5@{sha}", repo_url=url)
+    work = replace(FakeContext(tmp_path).work, external_id="5", repo_url=url)
     ctx = FakeContext(tmp_path / "checkout", work)
 
     result = checkout_pull_request.execute(
@@ -523,10 +524,11 @@ def test_checkout_pull_request_checks_out_the_commit_of_a_fork(
     assert git(path, "diff", "--name-only", "origin/main...HEAD") == "README.md"
 
 
-def test_checkout_pull_request_refuses_work_that_is_not_a_pull_request_commit(
+def test_checkout_pull_request_refuses_work_that_is_not_a_pull_request(
     tmp_path: Path,
 ) -> None:
     ctx = FakeContext(tmp_path)
+    ctx = replace(ctx, work=replace(ctx.work, external_id="ENG-12"))
 
     with pytest.raises(ValueError, match="GitHubPullRequests"):
         checkout_pull_request.execute(
@@ -1252,3 +1254,145 @@ def test_merged_wait_records_when_github_says_it_merged(
     merges: list[datetime] = []
     assert poll(SINCE, merges.append) == {"kind": "passed"}
     assert merges == [SINCE + timedelta(minutes=1)]
+
+
+OTHER = "b" * 40
+
+
+@pytest.mark.parametrize(
+    ("github", "after", "checks", "expected"),
+    [
+        (FakeGitHub(check_runs=[check_run(1, "lint")]), SHA, "any", Pending()),
+        (FakeGitHub(), OTHER, "any", Passed()),
+        (FakeGitHub(check_runs=[check_run(1, "lint")]), OTHER, "passing", Passed()),
+        (FakeGitHub(), OTHER, "passing", Pending()),
+        (
+            FakeGitHub(check_runs=[check_run(1, "lint", status="queued")]),
+            OTHER,
+            "passing",
+            Pending(),
+        ),
+        (
+            FakeGitHub(check_runs=[check_run(1, "lint", conclusion="failure")]),
+            OTHER,
+            "passing",
+            Pending(),
+        ),
+        (FakeGitHub(state="closed"), OTHER, "any", Stopped()),
+        (FakeGitHub(state="closed", merged_at=AFTER), SHA, "passing", Passed()),
+    ],
+    ids=[
+        "the same head, as after the run's own push",
+        "a new head",
+        "a new head with passing checks",
+        "a new head with no checks yet",
+        "a new head with checks running",
+        "a new head with a failing check",
+        "closed",
+        "merged",
+    ],
+)
+def test_pushed(
+    repo: Repo, github: FakeGitHub, after: str, checks: pulls.Checks, expected: object
+) -> None:
+    github.logs = {1: "boom"}
+    merges: list[datetime] = []
+
+    verdict = pulls.push_verdict(
+        github.client(), pull_request(repo), after, checks, merges.append
+    )
+
+    assert verdict == expected
+    assert bool(merges) == (github.merged_at is not None)
+
+
+@pytest.mark.usefixtures("token")
+def test_checkout_head_moves_the_checkout_to_the_pushed_commit(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo, tmp_path: Path
+) -> None:
+    (repo.path / "README.md").write_text("hello\nhi\nagain\n")
+    git(repo.path, "commit", "--all", "--message", "greet again")
+    pushed_sha = git(repo.path, "rev-parse", "HEAD")
+    git(repo.path, "push", "origin", "HEAD:refs/pull/5/head")
+    git(repo.path, "reset", "--hard", "HEAD~1")
+    use_fake_github(monkeypatch, FakeGitHub())
+
+    result = pulls.checkout_head.execute(FakeContext(tmp_path), {"pr": pr_json(repo)})
+
+    assert result == pushed_sha
+    assert git(repo.path, "rev-parse", "HEAD") == pushed_sha
+    assert git(repo.path, "branch", "--show-current") == repo.branch
+
+
+@pytest.mark.usefixtures("token")
+def test_checkout_head_refuses_to_discard_uncommitted_work(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo, tmp_path: Path
+) -> None:
+    make_dirty(repo)
+    use_fake_github(monkeypatch, FakeGitHub())
+
+    with pytest.raises(RuntimeError, match="uncommitted changes"):
+        pulls.checkout_head.execute(FakeContext(tmp_path), {"pr": pr_json(repo)})
+
+
+@pytest.mark.usefixtures("token")
+def test_checkout_head_says_when_the_pull_request_is_merged(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo, tmp_path: Path
+) -> None:
+    before = git(repo.path, "rev-parse", "HEAD")
+    use_fake_github(monkeypatch, FakeGitHub(state="closed", merged_at=AFTER))
+
+    result = pulls.checkout_head.execute(FakeContext(tmp_path), {"pr": pr_json(repo)})
+
+    assert result is None
+    assert git(repo.path, "rev-parse", "HEAD") == before
+
+
+def follow(
+    repo: Repo, results: list[JsonValue]
+) -> tuple[object, list[str], list[PendingCall]]:
+    """Run a workflow that loops over each_push against journalled results."""
+    pr = pull_request(repo)
+    seen: list[str] = []
+
+    @workflow(trigger=GitHubIssues("acme/api", "fledge"))
+    def following(run: Run) -> None:
+        seen.clear()
+        seen.extend(each_push(pr, checks="any"))
+
+    run = Run(uuid4(), WORK)
+    journal: list[CallRow] = []
+    calls: list[PendingCall] = []
+    for result in results:
+        outcome = engine.replay(following, run, SINCE, journal)
+        assert isinstance(outcome, engine.Suspended)
+        calls.append(outcome.call)
+        journal.append(entry(run, outcome.call, result))
+    return engine.replay(following, run, SINCE, journal), seen, calls
+
+
+def test_each_push_yields_each_commit_until_the_pull_request_is_merged(
+    repo: Repo,
+) -> None:
+    outcome, seen, calls = follow(
+        repo, [SHA, {"kind": "passed"}, OTHER, {"kind": "passed"}, None]
+    )
+
+    assert outcome == engine.Succeeded()
+    assert seen == [SHA, OTHER]
+    assert [(c.kind, c.name) for c in calls] == [
+        ("step", "checked_out_commit"),
+        ("wait", "pushed"),
+        ("step", "checkout_head"),
+        ("wait", "pushed"),
+        ("step", "checkout_head"),
+    ]
+    assert [c.args["after"] for c in calls if c.kind == "wait"] == [SHA, OTHER]
+    assert calls[1].args["checks"] == "any"
+
+
+def test_each_push_stops_the_run_when_the_pull_request_is_closed(repo: Repo) -> None:
+    outcome, seen, _ = follow(repo, [SHA, {"kind": "stopped"}])
+
+    assert outcome == engine.Cancelled()
+    assert seen == [SHA]

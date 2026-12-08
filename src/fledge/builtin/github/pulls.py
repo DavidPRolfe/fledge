@@ -7,7 +7,7 @@ real client with api.client from GITHUB_TOKEN.
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -29,7 +29,7 @@ from fledge.checks import (
     wait,
 )
 from fledge.core import Repo, StepContext, WorkItem
-from fledge.engine import step
+from fledge.engine import RunStopped, step
 from fledge.git import clone, git
 
 logger = logging.getLogger(__name__)
@@ -330,35 +330,31 @@ def mark_ready(ctx: StepContext, pr: PullRequest) -> None:
     ctx.log(f"marked {pr.url} ready for review")
 
 
-_COMMIT_ID = re.compile(r"(?P<number>\d+)@(?P<sha>[0-9a-f]{40})")
 _COMMENT_KEY = re.compile(r"[\w.-]+")
 _UNMERGEABLE = frozenset({httpx.codes.METHOD_NOT_ALLOWED, httpx.codes.CONFLICT})
 
 
-def commit_id(number: int, sha: str) -> str:
-    """The `external_id` of a work item that is one commit of a pull request."""
-    return f"{number}@{sha}"
+Checks = Literal["passing", "any"]
 
 
-def parse_commit_id(external_id: str) -> tuple[int, str]:
-    match = _COMMIT_ID.fullmatch(external_id)
-    if match is None:
+def pull_request_number(external_id: str) -> int:
+    if not external_id.isdecimal():
         raise ValueError(
-            f"work item {external_id!r} is not a commit of a pull request; "
+            f"work item {external_id!r} is not a pull request; "
             "use the GitHubPullRequests trigger"
         )
-    return int(match["number"]), match["sha"]
+    return int(external_id)
 
 
 @step
 def checkout_pull_request(ctx: StepContext, work: WorkItem) -> PullRequest:
-    """Clone the repository and check out the commit the work item names.
+    """Clone the repository and check out the head of the work item's pull request.
 
     For work from the GitHubPullRequests trigger. The returned repository's
     `branch` is the pull request's head branch and its `base` the branch the
     pull request targets.
     """
-    number, sha = parse_commit_id(work.external_id)
+    number = pull_request_number(work.external_id)
     owner, name = _github_repo(work.repo_url)
     token = api.token()
     with api.client(token) as client:
@@ -368,7 +364,8 @@ def checkout_pull_request(ctx: StepContext, work: WorkItem) -> PullRequest:
     path = clone(ctx.workspace, work.repo_url)
     # A pull request from a fork has its commits only under this ref.
     git(path, "fetch", "origin", f"refs/pull/{number}/head", token=token)
-    git(path, "switch", "--force-create", state.head.ref, sha)
+    git(path, "switch", "--force-create", state.head.ref, "FETCH_HEAD")
+    sha = git(path, "rev-parse", "HEAD")
     ctx.log(f"checked out {state.html_url} at {sha} in {path}")
     repo = Repo(work.repo_url, path, state.head.ref, state.base.ref)
     return PullRequest(repo, number, state.html_url)
@@ -679,6 +676,82 @@ def review_verdict(
     items = [FeedbackItem(login, body) for _, login, body in human]
     items += _ci(client, pr, state.head.sha).failures
     return Feedback(items) if items else Pending()
+
+
+def push_verdict(
+    client: httpx.Client,
+    pr: PullRequest,
+    after: str,
+    checks: Checks,
+    record_merge: Callable[[datetime], None],
+) -> Verdict:
+    """What `pushed` reports. Calls `record_merge` with when it merged."""
+    state = _pull_request(client, pr)
+    if state.merged_at is not None:
+        record_merge(state.merged_at)
+        return Passed()
+    if state.state == "closed":
+        return Stopped()
+    if state.head.sha == after:
+        return Pending()
+    if checks == "any":
+        return Passed()
+    ci = _ci(client, pr, state.head.sha)
+    # A head with no checks yet is indistinguishable from CI not having
+    # registered, and one that fails is passed over for the push that fixes it.
+    green = ci.reported and not ci.pending and not ci.failures
+    return Passed() if green else Pending()
+
+
+@wait
+def pushed(ctx: WaitContext, pr: PullRequest, after: str, checks: Checks) -> Verdict:
+    """Passes when the pull request has a head other than `after`, or is merged."""
+    with api.client(api.token()) as client:
+        return push_verdict(client, pr, after, checks, ctx.record_merge)
+
+
+@step
+def checked_out_commit(ctx: StepContext, pr: PullRequest) -> str:
+    del ctx
+    return git(pr.repo.path, "rev-parse", "HEAD")
+
+
+@step
+def checkout_head(ctx: StepContext, pr: PullRequest) -> str | None:
+    """Move the checkout to the pull request's head; None once it is merged."""
+    token = api.token()
+    with api.client(token) as client:
+        state = _pull_request(client, pr)
+    if state.merged_at is not None:
+        ctx.log(f"{pr.url} is merged")
+        return None
+    status = git(pr.repo.path, "status", "--porcelain")
+    if status:
+        raise RuntimeError(
+            f"the working tree of {pr.repo.path} has uncommitted changes:\n{status}"
+        )
+    git(pr.repo.path, "fetch", "origin", f"refs/pull/{pr.number}/head", token=token)
+    git(pr.repo.path, "reset", "--hard", "FETCH_HEAD")
+    sha = git(pr.repo.path, "rev-parse", "HEAD")
+    ctx.log(f"checked out {pr.url} at {sha}")
+    return sha
+
+
+def each_push(pr: PullRequest, *, checks: Checks = "passing") -> Iterator[str]:
+    """Yield the checked-out commit, then each commit pushed to the pull request.
+
+    Before each later commit is yielded the checkout is moved to it. With
+    `checks="passing"` a push is waited on until its checks pass, and passed
+    over if they fail; with `checks="any"` it is yielded straight away. Ends
+    when the pull request is merged, and stops the run if it is closed.
+    """
+    commit: str | None = checked_out_commit(pr)
+    while commit is not None:
+        yield commit
+        verdict = pushed(pr, commit, checks).evaluate(engine.clock())
+        if isinstance(verdict, Stopped):
+            raise RunStopped
+        commit = checkout_head(pr)
 
 
 @wait(poll_interval=CI_POLL_INTERVAL)
