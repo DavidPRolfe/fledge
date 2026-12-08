@@ -5,6 +5,7 @@ in the Codex repository; they have not been checked against a live CLI here.
 """
 
 import json
+import logging
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,9 +14,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 
-from fledge.harnesses import Turn, TurnResult, run_cli
+from fledge.harnesses import Turn, TurnResult, Usage, run_cli
+
+logger = logging.getLogger(__name__)
 
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
+
+_TOTALS_FILE = "fledge_codex_usage.json"
 
 
 class _Envelope(BaseModel):
@@ -24,6 +29,25 @@ class _Envelope(BaseModel):
 
 class _ThreadStarted(BaseModel):
     thread_id: str
+
+
+class _Tokens(BaseModel):
+    """Token counts. The input tokens include the cached ones."""
+
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+
+
+class _TurnCompleted(BaseModel):
+    usage: _Tokens | None = None
+
+
+class _Totals(BaseModel):
+    """What a thread has consumed so far, as the harness keeps it between turns."""
+
+    thread_id: str
+    tokens: _Tokens
 
 
 class _ErrorBody(BaseModel):
@@ -96,6 +120,7 @@ class _Turn:
     thread_id: str | None = None
     final_message: str | None = None
     completed: bool = False
+    totals: _Tokens | None = None
     failure: str | None = None
     last_error: str | None = None
 
@@ -132,6 +157,7 @@ def _handle_line(line: str, turn: _Turn, on_event: Callable[[str], None]) -> Non
             on_event(description)
     elif kind == "turn.completed":
         turn.completed = True
+        turn.totals = _TurnCompleted.model_validate_json(line).usage
     elif kind == "turn.failed":
         turn.failure = _TurnFailed.model_validate_json(line).error.message
     elif kind == "error":
@@ -160,8 +186,66 @@ def _strict_schema(schema: JsonValue) -> JsonValue:
     return strict
 
 
+def _earlier_tokens(file: Path, thread_id: str | None) -> _Tokens | None:
+    """What the thread had consumed before this turn, or None if unknown."""
+    if thread_id is None:
+        return _Tokens(input_tokens=0, cached_input_tokens=0, output_tokens=0)
+    if not file.exists():
+        logger.warning("no usage is on file for codex thread %s", thread_id)
+        return None
+    earlier = _Totals.model_validate_json(file.read_text())
+    if earlier.thread_id != thread_id:
+        logger.warning(
+            "the usage on file is for codex thread %s, not %s",
+            earlier.thread_id,
+            thread_id,
+        )
+        return None
+    return earlier.tokens
+
+
+def _usage(
+    turn: Turn, model: str | None, thread_id: str, totals: _Tokens | None
+) -> Usage | None:
+    """What this turn consumed, or None if the turn.completed event cannot tell.
+
+    The event's `usage` is the thread's running total, which a resumed thread
+    carries on from its earlier turns (Codex 0.172.0 source). So the thread's
+    totals are kept in the state dir after each turn and taken off the next
+    turn's. Codex reports no cost and does not name the model it ran.
+    """
+    # Codex sends all zeros when it never learned the thread's token counts.
+    if totals is None or totals.input_tokens == 0:
+        logger.warning("codex reported no usage for thread %s", thread_id)
+        return None
+    file = turn.state_dir / _TOTALS_FILE
+    earlier = _earlier_tokens(file, turn.session_id)
+    file.write_text(_Totals(thread_id=thread_id, tokens=totals).model_dump_json())
+    if earlier is None:
+        return None
+    usage = Usage(
+        model=model,
+        input_tokens=totals.input_tokens - earlier.input_tokens,
+        cached_input_tokens=totals.cached_input_tokens - earlier.cached_input_tokens,
+        output_tokens=totals.output_tokens - earlier.output_tokens,
+        cost_usd=None,
+    )
+    if min(usage.input_tokens, usage.cached_input_tokens, usage.output_tokens) < 0:
+        # The totals went down, so they are not the running totals this
+        # relies on (Codex restarts them when it overruns the context window).
+        logger.warning(
+            "codex thread %s reported less usage than it had before", thread_id
+        )
+        return None
+    return usage
+
+
 def _turn_result(
-    turn: Turn, progress: _Turn, returncode: int, stderr_text: str
+    turn: Turn,
+    model: str | None,
+    progress: _Turn,
+    returncode: int,
+    stderr_text: str,
 ) -> TurnResult:
     if progress.failure is not None:
         raise RuntimeError(f"codex turn failed: {progress.failure}")
@@ -176,7 +260,11 @@ def _turn_result(
     if thread_id is None:
         raise RuntimeError("codex finished without a thread id")
     if turn.output_schema is None:
-        return TurnResult(session_id=thread_id, final_message=progress.final_message)
+        return TurnResult(
+            session_id=thread_id,
+            final_message=progress.final_message,
+            usage=_usage(turn, model, thread_id, progress.totals),
+        )
     # With --output-schema the final agent message is the JSON answer.
     try:
         structured = _JSON.validate_json(progress.final_message)
@@ -188,6 +276,7 @@ def _turn_result(
         session_id=thread_id,
         final_message=progress.final_message,
         structured=structured,
+        usage=_usage(turn, model, thread_id, progress.totals),
     )
 
 
@@ -233,4 +322,4 @@ class Codex:
                 {"CODEX_HOME": str(turn.state_dir)},
                 lambda line: _handle_line(line, progress, on_event),
             )
-        return _turn_result(turn, progress, returncode, stderr_text)
+        return _turn_result(turn, self.model, progress, returncode, stderr_text)
