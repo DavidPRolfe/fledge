@@ -225,8 +225,8 @@ def linear_tickets(run: Run) -> None: ...
 ```
 
 [`examples/linear_bug_fixes.py`](https://github.com/fledge-factory/fledge/blob/main/examples/linear_bug_fixes.py)
-opens a pull request for each issue labelled Bug, answers reviews and failing
-checks, and merges once a reviewer approves.
+opens a pull request for each issue labelled Bug, and answers reviews and
+failing checks until it is merged.
 
 ## Sandboxes
 
