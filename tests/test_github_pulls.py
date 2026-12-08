@@ -571,11 +571,11 @@ MARKED = "old\n\n<!-- fledge:risk -->"
 @pytest.mark.parametrize(
     ("existing", "key", "write"),
     [
-        ([], None, ("POST", f"{REPO}/issues/5/comments", "new")),
+        ([], None, ("POST", f"{REPO}/issues/5/comments", "new\n\n<!-- fledge -->")),
         (
             [{**issue_comment("fledge-bot", MARKED, BEFORE), "id": 7}],
             None,
-            ("POST", f"{REPO}/issues/5/comments", "new"),
+            ("POST", f"{REPO}/issues/5/comments", "new\n\n<!-- fledge -->"),
         ),
         (
             [],
@@ -627,7 +627,9 @@ def test_comment_step_posts_with_the_token(
 
     comment.execute(FakeContext(repo.path), {"pr": pr_json(repo), "body": "hi"})
 
-    assert github.writes == [("POST", f"{REPO}/issues/5/comments", "hi")]
+    assert github.writes == [
+        ("POST", f"{REPO}/issues/5/comments", "hi\n\n<!-- fledge -->")
+    ]
     assert tokens == [CREDENTIAL]
 
 
@@ -981,12 +983,26 @@ def test_checks_green_reads_every_page_of_check_runs(repo: Repo) -> None:
         pytest.param(
             FakeGitHub(
                 issue_comments=[
-                    issue_comment("fledge-bot", "Done", AFTER),
+                    issue_comment("fledge-bot", "Done\n\n<!-- fledge -->", AFTER),
+                    issue_comment("fledge-bot", "Risk\n\n<!-- fledge:risk -->", AFTER),
                     issue_comment("dependabot[bot]", "Bump", AFTER, kind="Bot"),
                 ]
             ),
             Pending(),
-            id="own-and-bot-comments-ignored",
+            id="fledge-and-bot-comments-ignored",
+        ),
+        pytest.param(
+            FakeGitHub(
+                issue_comments=[issue_comment("fledge-bot", "Add a docstring", AFTER)],
+                review_comments=[review_comment("fledge-bot", "Rename", AFTER, 4)],
+            ),
+            Feedback(
+                [
+                    FeedbackItem("fledge-bot", "On src/app.py line 4:\nRename"),
+                    FeedbackItem("fledge-bot", "Add a docstring"),
+                ]
+            ),
+            id="token-owner-comments-count",
         ),
         pytest.param(
             FakeGitHub(

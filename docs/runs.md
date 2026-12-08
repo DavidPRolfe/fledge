@@ -47,11 +47,7 @@ the workflow as feedback on its next poll.
 
 Once the pull request is open, review it on GitHub. Reviews, review comments
 and conversation comments all reach the agent as feedback while the run is in
-`merged(pr)`.
-
-Comments made by the account that owns `GITHUB_TOKEN` are skipped on the pull
-request, so that the agent does not react to its own comments. If the token is
-yours, steer through the issue.
+`merged(pr)`, including when `GITHUB_TOKEN` is your own.
 
 ## Cancel a run
 
