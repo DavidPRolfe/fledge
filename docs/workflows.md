@@ -170,7 +170,7 @@ def label_size(run: Run) -> None:
 
 `pr.repo.base` is the branch the pull request targets, so a step can diff
 `origin/{repo.base}...HEAD` to see the change.
-[`examples/jev_automerge.py`](https://github.com/DavidPRolfe/fledge/blob/main/examples/jev_automerge.py)
+[`examples/jev_automerge.py`](https://github.com/fledge-factory/fledge/blob/main/examples/jev_automerge.py)
 rates each pull request's risk in a custom step and merges the low-risk ones.
 
 ## Sandboxes

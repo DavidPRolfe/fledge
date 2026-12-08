@@ -60,6 +60,7 @@ from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 from fledge import engine
 from fledge.agents import AgentRef, Review, TurnOutput, run_turn
 from fledge.control.store import CallStatus, RunStatus
+from fledge.control.web import run_metrics
 from fledge.control.web.schemas import (
     CallOut,
     EventOut,
@@ -67,6 +68,7 @@ from fledge.control.web.schemas import (
     RunDetail,
     RunOut,
 )
+from fledge.control.web.workflow_metrics import WINDOW_LABEL, WorkflowMetrics, tiles
 
 HTMX_URL = "https://unpkg.com/htmx.org@2.0.11/dist/htmx.min.js"
 HTMX_INTEGRITY = (
@@ -89,7 +91,7 @@ _HTMX_CONFIG = json.dumps(
 # of on the next poll.
 REFRESH_EVENT = "refresh"
 
-DOCS_URL = "https://davidprolfe.github.io/fledge/"
+DOCS_URL = "https://fledge-factory.github.io/fledge/"
 
 # Runs listed per workflow card on the home page, and in progress on a
 # workflow's page, before the rest are behind a link.
@@ -383,9 +385,11 @@ def workflow_page(
     *,
     show_all: bool,
     finished: RunList,
+    metrics: WorkflowMetrics,
 ) -> Element:
     shown = active if show_all else active[:_ACTIVE_SHOWN]
     path = f"/workflows/{name}"
+    merges = metrics.merged > 0
     return _page(
         f"{name} · fledge",
         [
@@ -393,11 +397,19 @@ def workflow_page(
                 a(href="/")["Workflows"], f" / {name}"
             ],
             h1(".workflow-title")[name],
+            h2[WINDOW_LABEL],
+            tiles(metrics),
             h2["In progress ", span(".muted")[str(len(active))]],
             div(".card.flush")[
                 table(".run-table")[
                     thead[
-                        tr[th["Status"], th["Run"], th["Current step"], th["Started"]]
+                        tr[
+                            th["Status"],
+                            th["Run"],
+                            th["Current step"],
+                            th["Cost"],
+                            th["Started"],
+                        ]
                     ],
                     tbody[
                         [
@@ -407,11 +419,12 @@ def workflow_page(
                                     _run_link(item.run), _source(item.run)
                                 ],
                                 td(".mono")[_step(item)],
+                                td(".mono")[_cost(item.run.cost_usd)],
                                 td(".mono")[_time(item.run.created_at)],
                             ]
                             for item in shown
                         ]
-                        or tr[td(".muted", colspan="4")["No runs in progress."]]
+                        or tr[td(".muted", colspan="5")["No runs in progress."]]
                     ],
                 ],
                 len(shown) < len(active)
@@ -426,13 +439,29 @@ def workflow_page(
             ],
             div(".card.flush")[
                 table(".run-table")[
-                    thead[tr[th["Status"], th["Run"], th["Finished"], th["Duration"]]],
+                    thead[
+                        tr[
+                            th["Status"],
+                            th["Run"],
+                            th["Cost"],
+                            merges and th["Time to merge"],
+                            th["Finished"],
+                            th["Duration"],
+                        ]
+                    ],
                     tbody[
                         [
                             tr[
                                 td[_pill(item.run.status)],
                                 td(".title-cell")[
                                     _run_link(item.run), _source(item.run)
+                                ],
+                                td(".mono")[_cost(item.run.cost_usd)],
+                                merges
+                                and td(".mono")[
+                                    _duration(item.run.created_at, item.run.merged_at)
+                                    if item.run.merged_at is not None
+                                    else "\N{EM DASH}"
                                 ],
                                 td(".mono")[_time(item.run.finished_at)],
                                 td(".mono")[
@@ -441,7 +470,11 @@ def workflow_page(
                             ]
                             for item in finished.items
                         ]
-                        or tr[td(".muted", colspan="4")["No finished runs yet."]]
+                        or tr[
+                            td(".muted", colspan="6" if merges else "5")[
+                                "No finished runs yet."
+                            ]
+                        ]
                     ],
                 ],
                 _pager(finished, path, {}),
@@ -739,7 +772,13 @@ def _thread(
     ]
 
 
-def _calls_list(calls: Sequence[CallOut], view: _View, *, oob: bool) -> Element:
+def _calls_list(
+    calls: Sequence[CallOut],
+    view: _View,
+    costs: Mapping[UUID, Decimal | None],
+    *,
+    oob: bool,
+) -> Element:
     turns = {t.call.id: t for t in agent_turns(calls)}
     rows = []
     for call in calls:
@@ -757,6 +796,11 @@ def _calls_list(calls: Sequence[CallOut], view: _View, *, oob: bool) -> Element:
                     _pill(call.status) if turn is None else _badge(turn),
                     " ",
                     span(".mono.muted")[_duration(call.started_at, call.finished_at)],
+                    (
+                        [" ", span(".mono.call-cost")[_cost(costs[call.id])]]
+                        if call.id in costs
+                        else None
+                    ),
                 ],
                 (
                     div(".call-result.mono")[_link_or_text(call.result)]
@@ -804,7 +848,10 @@ def _cursor(events: Sequence[EventOut], after: int) -> int:
 
 
 def run_page(
-    detail: RunDetail, events: Sequence[EventOut], agent: str | None
+    detail: RunDetail,
+    events: Sequence[EventOut],
+    agent: str | None,
+    metrics: run_metrics.RunMetrics,
 ) -> Element:
     """The run page, showing `agent`'s conversation, or the default agent's."""
     run = detail.run
@@ -824,6 +871,7 @@ def run_page(
             p(".run-source")[_source(run)],
             _run_status(run, view),
             p("#cancel-message.error"),
+            run_metrics.breakdown(detail.calls, metrics),
             div(".run-grid")[
                 nav(".agents-pane.card.flush", aria_label="Agents")[
                     h2["Agents"], _agent_list(turns, view, oob=False)
@@ -832,7 +880,14 @@ def run_page(
                 div(".side-pane")[
                     section[
                         h2["Calls"],
-                        div(".card.flush")[_calls_list(detail.calls, view, oob=False)],
+                        div(".card.flush")[
+                            _calls_list(
+                                detail.calls,
+                                view,
+                                run_metrics.call_costs(metrics.usage),
+                                oob=False,
+                            )
+                        ],
                     ],
                     section[
                         h2["Guidance"],
@@ -848,12 +903,14 @@ def run_page(
     )
 
 
-def run_live(
+def run_live(  # noqa: PLR0913 - one argument per thing the poll carries
     detail: RunDetail,
     events: Sequence[EventOut],
     after: int,
     agent: str | None,
     shown_turns: int,
+    *,
+    metrics: run_metrics.RunMetrics,
 ) -> Node:
     """What the polling element receives: itself, plus out-of-band updates.
 
@@ -881,7 +938,10 @@ def run_live(
     return fragment[
         _run_status(detail.run, view),
         _agent_list(turns, view, oob=True),
-        _calls_list(detail.calls, view, oob=True),
+        run_metrics.live(detail.calls, metrics),
+        _calls_list(
+            detail.calls, view, run_metrics.call_costs(metrics.usage), oob=True
+        ),
         _guidance_list(detail.guidance, oob=True),
         div(hx_swap_oob="beforeend:#events")[_event_lines(events)],
         updates,

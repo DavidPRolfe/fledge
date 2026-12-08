@@ -5,6 +5,7 @@ message to show on failure, or a refresh on success.
 """
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
@@ -19,7 +20,8 @@ from fledge.control.store import (
     Store,
     TerminalRunStatus,
 )
-from fledge.control.web import metrics_page, views
+from fledge.control.web import metrics_page, views, workflow_metrics
+from fledge.control.web.run_metrics import RunMetrics
 from fledge.control.web.schemas import (
     CallOut,
     EventOut,
@@ -40,6 +42,10 @@ async def _events(store: Store, run_id: UUID, after: int) -> list[EventOut]:
     ]
 
 
+async def _metrics(store: Store, run_id: UUID) -> RunMetrics:
+    return RunMetrics(await store.list_usage(run_id), datetime.now(UTC))
+
+
 async def _live(
     store: Store, run_id: UUID, after: int, agent: str | None, shown: int
 ) -> Response:
@@ -49,7 +55,10 @@ async def _live(
         # update. Reloading opens it on the agent that is now running.
         return Response(headers={"HX-Refresh": "true"})
     events = await _events(store, run_id, after)
-    return HTMLResponse(str(views.run_live(detail, events, after, agent, shown)))
+    metrics = await _metrics(store, run_id)
+    return HTMLResponse(
+        str(views.run_live(detail, events, after, agent, shown, metrics=metrics))
+    )
 
 
 async def _items(store: Store, runs: Sequence[RunRow]) -> list[views.RunItem]:
@@ -105,6 +114,9 @@ def _list_routes(store: Store) -> APIRouter:
                 await _items(store, runs),
                 show_all=active == "all",
                 finished=await _run_list(store, page),
+                metrics=await store.workflow_metrics(
+                    name, datetime.now(UTC) - workflow_metrics.WINDOW
+                ),
             )
         )
 
@@ -142,7 +154,8 @@ def page_routes(store: Store) -> APIRouter:
     @router.get("/runs/{run_id}")
     async def run_page(run_id: UUID, agent: str | None = None) -> str:
         detail = await run_detail(store, run_id)
-        return str(views.run_page(detail, await _events(store, run_id, 0), agent))
+        events = await _events(store, run_id, 0)
+        return str(views.run_page(detail, events, agent, await _metrics(store, run_id)))
 
     @router.get("/runs/{run_id}/live")
     async def run_live(

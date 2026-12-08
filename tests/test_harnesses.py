@@ -79,6 +79,8 @@ def fake_cli(
 def workspace(tmp_path: Path) -> Path:
     path = tmp_path / "workspace"
     path.mkdir()
+    # Where make_turn points the state dir, which a real turn is given ready made.
+    (tmp_path / "state").mkdir()
     return path
 
 
@@ -273,6 +275,99 @@ def test_codex_resumed_turn(tmp_path: Path, workspace: Path) -> None:
     argv = cli.argv()
     assert argv[-3:] == ["resume", "thread-1", "-"]
     assert argv[argv.index("-C") + 1] == str(workspace)
+
+
+def run_codex(
+    workspace: Path,
+    name: str,
+    session_id: str | None,
+    totals: tuple[int, int, int] | None,
+    model: str | None = None,
+) -> TurnResult:
+    """Run a turn that ends with the thread's input, cached input and output
+    tokens so far, or with no usage at all."""
+    directory = workspace.parent / name
+    directory.mkdir()
+    completed: dict[str, JsonValue] = {"type": "turn.completed"}
+    if totals is not None:
+        completed["usage"] = {
+            "input_tokens": totals[0],
+            "cached_input_tokens": totals[1],
+            "cache_write_input_tokens": 0,
+            "output_tokens": totals[2],
+            "reasoning_output_tokens": 7,
+        }
+    events = [*CODEX_OK[:-1], completed]
+    cli = fake_cli(directory, events if session_id is None else events[1:])
+    return Codex(model=model, executable=str(cli.path)).run_turn(
+        make_turn(workspace, session_id=session_id), lambda _: None
+    )
+
+
+@pytest.mark.parametrize("model", ["some-model", None])
+def test_codex_turn_reports_tokens_with_no_cost(
+    workspace: Path, model: str | None
+) -> None:
+    result = run_codex(workspace, "first", None, (2410, 2000, 45), model)
+
+    assert result.usage == Usage(
+        model=model,
+        input_tokens=2410,
+        cached_input_tokens=2000,
+        output_tokens=45,
+        cost_usd=None,
+    )
+
+
+def test_codex_resumed_turn_reports_what_the_turn_added_to_the_thread(
+    workspace: Path,
+) -> None:
+    run_codex(workspace, "first", None, (2410, 2000, 45))
+
+    result = run_codex(workspace, "second", "thread-1", (4460, 4000, 75))
+
+    assert result.usage == Usage(
+        model=None,
+        input_tokens=2050,
+        cached_input_tokens=2000,
+        output_tokens=30,
+        cost_usd=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "session_id", "second"),
+    [
+        pytest.param(None, None, None, id="the turn reports none"),
+        pytest.param(None, None, (0, 0, 0), id="the turn reports zeros"),
+        pytest.param(
+            None, "thread-1", (4460, 4000, 75), id="no earlier totals on file"
+        ),
+        pytest.param(
+            (2410, 2000, 45),
+            "thread-2",
+            (4460, 4000, 75),
+            id="earlier totals are another thread's",
+        ),
+        pytest.param(
+            (2410, 2000, 45), "thread-1", (2000, 0, 10), id="the totals went down"
+        ),
+    ],
+)
+def test_codex_usage_is_unknown(
+    workspace: Path,
+    caplog: pytest.LogCaptureFixture,
+    first: tuple[int, int, int] | None,
+    session_id: str | None,
+    second: tuple[int, int, int] | None,
+) -> None:
+    if first is not None:
+        run_codex(workspace, "first", None, first)
+
+    result = run_codex(workspace, "second", session_id, second)
+
+    assert result.usage is None
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
 
 
 @pytest.mark.parametrize(

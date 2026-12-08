@@ -155,6 +155,25 @@ button.danger { background: var(--tint-red); }
 .call-name { overflow-wrap: break-word; }
 .call-status { font-size: 12.5px; }
 .call-result, .calls .error { font-size: 12.5px; overflow-wrap: anywhere; }
+.call-cost { font-weight: 500; }
+
+/* Run page breakdown: where the time went, and what each agent cost. */
+.run-metrics { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: flex-start; }
+.run-metrics section { flex: 1 1 380px; min-width: 0; }
+.time-bar { display: flex; height: 28px; border: var(--border); border-radius: var(--radius); overflow: hidden; }
+.time-bar .seg + .seg { border-left: var(--border); }
+.time-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 10px 0 0; padding: 0; font-size: 14px; }
+.time-legend li { display: flex; align-items: center; gap: 6px; }
+.time-legend .seg { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--ink); }
+/* Each group gets a pattern as well as a colour, so the bar reads without colour. */
+.seg-0 { background: var(--violet); }
+.seg-1 { background: repeating-linear-gradient(45deg, var(--cyan) 0 4px, #fff 4px 7px); }
+.seg-2 { background: var(--tint-yellow) radial-gradient(var(--ink) 1.2px, transparent 1.5px) 0 0 / 6px 6px; }
+.seg-3 { background: repeating-linear-gradient(90deg, var(--tint-red) 0 5px, var(--ink) 5px 6px); }
+.seg-4 { background: repeating-linear-gradient(-45deg, var(--tint-green) 0 4px, var(--ink) 4px 5px); }
+.seg-5 { background: repeating-linear-gradient(0deg, #fff 0 4px, var(--muted) 4px 5px); }
+.num { text-align: right; white-space: nowrap; }
+td.num { font: 13px var(--mono); }
 
 .log:empty::before { content: "no events yet"; color: var(--muted); }
 
@@ -204,6 +223,10 @@ button.danger { background: var(--tint-red); }
 .filters label:first-child { flex: 1 1 260px; }
 .filters .label { margin: 0; }
 .filters .clear { align-self: center; }
+
+/* A workflow's figures, above its runs. */
+.wf-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 20px; }
+.wf-tile-value { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
 
 @media (max-width: 720px) {
   :root { --gutter: 16px; }
