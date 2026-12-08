@@ -28,6 +28,7 @@ Fledge is configured with environment variables. With the bundled
 | Variable | Used for |
 | --- | --- |
 | `GITHUB_TOKEN` | Reading issues, cloning, pushing, pull requests and CI status. |
+| `LINEAR_API_KEY` | Reading Linear issues and their comments, for the `LinearIssues` trigger. |
 | `ANTHROPIC_API_KEY` | Claude Code, with an API key. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code, with a Pro or Max subscription. Get one from `claude setup-token`. |
 | `CODEX_API_KEY` | Codex. Add it to `FLEDGE_STEP_SECRETS` as well. |
