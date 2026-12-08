@@ -471,3 +471,13 @@ def test_command_within_a_sandbox_records_the_sandbox(tmp_path: Path) -> None:
     assert outcome.call.sandbox == sandbox
     assert outcome.call.function == "fledge.builtin.checks.command:command"
     assert outcome.call.args["argv"] == ["make"]
+
+
+def unannotated_wait(ctx: WaitContext, n) -> Verdict:  # type: ignore[no-untyped-def]  # the missing annotation is what the test checks
+    del ctx, n
+    return Pending()
+
+
+def test_a_wait_with_an_unannotated_parameter_is_rejected() -> None:
+    with pytest.raises(TypeError, match="parameter 'n' needs a type annotation"):
+        wait(unannotated_wait)
