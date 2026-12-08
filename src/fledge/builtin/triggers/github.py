@@ -7,7 +7,7 @@ import httpx
 from pydantic import BaseModel, Field, TypeAdapter
 
 from fledge.builtin.github import api
-from fledge.builtin.github.pulls import commit_id, parse_commit_id
+from fledge.builtin.github.pulls import Checks, pull_request_number
 from fledge.core import WorkItem
 from fledge.triggers import Comment, Source, TriggerCheckError
 
@@ -85,9 +85,9 @@ _PULL_REQUEST_SOURCE = Source(kind="github.pull_request", label="GitHub pull req
 # One request covers a page of pull requests with their CI state, where the
 # REST API needs several requests per pull request.
 _OPEN_PULL_REQUESTS = """
-query($owner: String!, $name: String!, $after: String) {
+query($owner: String!, $name: String!, $labels: [String!], $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 100, after: $after) {
+    pullRequests(states: OPEN, labels: $labels, first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number
@@ -103,6 +103,13 @@ query($owner: String!, $name: String!, $after: String) {
   }
 }
 """
+
+
+def _check_label(label: str) -> None:
+    # GitHub's REST API takes the labels filter as a comma-separated list, so
+    # a comma would silently turn one label into several.
+    if not label or "," in label:
+        raise ValueError(f"label must be non-empty without commas, got {label!r}")
 
 
 def _raise_for_access(response: httpx.Response, repo: str, action: str) -> None:
@@ -244,12 +251,7 @@ class GitHubIssues:
 
     def __post_init__(self) -> None:
         api.check_repo(self.repo)
-        # GitHub takes the labels filter as a comma-separated list, so a comma
-        # would silently turn one label into several.
-        if not self.label or "," in self.label:
-            raise ValueError(
-                f"label must be non-empty without commas, got {self.label!r}"
-            )
+        _check_label(self.label)
 
     @property
     def source(self) -> Source:
@@ -260,21 +262,29 @@ class GitHubIssues:
 
 
 class GitHubPullRequestsTrigger:
-    """Open pull requests in `repo` that are out of draft with passing checks.
+    """Open pull requests in `repo` that are out of draft, carrying `label` if given.
 
-    Each work item is one commit of a pull request, so a pull request that
-    qualifies again after a push is new work. A commit with no checks at all
-    never qualifies: right after a push that is indistinguishable from CI not
-    having registered yet.
+    Each work item is a whole pull request, so a push to one that already has
+    a run is not new work. With `checks="passing"` a pull request qualifies
+    once its head commit's checks pass. A head with no checks at all never
+    qualifies: right after a push that is indistinguishable from CI not having
+    registered yet. With `checks="any"` it qualifies whatever its checks say.
 
     The token and `transport` are as for GitHubIssuesTrigger.
     """
 
     def __init__(
-        self, repo: str, *, transport: httpx.BaseTransport | None = None
+        self,
+        repo: str,
+        label: str | None = None,
+        checks: Checks = "passing",
+        *,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._token = api.token()
         self._repo = repo
+        self._label = label
+        self._checks: Checks = checks
         self._transport = transport
 
     def _client(self) -> httpx.Client:
@@ -299,7 +309,12 @@ class GitHubPullRequestsTrigger:
             "/graphql",
             json={
                 "query": _OPEN_PULL_REQUESTS,
-                "variables": {"owner": owner, "name": name, "after": after},
+                "variables": {
+                    "owner": owner,
+                    "name": name,
+                    "labels": None if self._label is None else [self._label],
+                    "after": after,
+                },
             },
         )
         response.raise_for_status()
@@ -311,6 +326,17 @@ class GitHubPullRequestsTrigger:
             )
         return answer.data.repository.pull_requests
 
+    def _qualifies(self, pull: _PullRequest) -> bool:
+        if pull.is_draft:
+            return False
+        if self._checks == "any":
+            return True
+        return any(
+            node.commit.status_check_rollup is not None
+            and node.commit.status_check_rollup.state == "SUCCESS"
+            for node in pull.commits.nodes
+        )
+
     def poll(self) -> list[WorkItem]:
         items: list[WorkItem] = []
         after: str | None = None
@@ -319,7 +345,7 @@ class GitHubPullRequestsTrigger:
                 page = self._page(client, after)
                 items += [
                     WorkItem(
-                        external_id=commit_id(pull.number, node.commit.oid),
+                        external_id=str(pull.number),
                         title=pull.title,
                         body=pull.body,
                         url=pull.url,
@@ -327,17 +353,14 @@ class GitHubPullRequestsTrigger:
                         ref=f"{self._repo}#{pull.number}",
                     )
                     for pull in page.nodes
-                    for node in pull.commits.nodes
-                    if not pull.is_draft
-                    and node.commit.status_check_rollup is not None
-                    and node.commit.status_check_rollup.state == "SUCCESS"
+                    if self._qualifies(pull)
                 ]
                 if not page.page_info.has_next_page:
                     return items
                 after = page.page_info.end_cursor
 
     def poll_guidance(self, item_external_id: str, since: datetime) -> list[Comment]:
-        number, _ = parse_commit_id(item_external_id)
+        number = pull_request_number(item_external_id)
         with self._client() as client:
             return _human_comments(client, self._repo, number, since)
 
@@ -347,13 +370,19 @@ class GitHubPullRequests:
     """Declares a GitHubPullRequestsTrigger in workflow code; see TriggerSpec."""
 
     repo: str
+    label: str | None = None
+    checks: Checks = "passing"
 
     def __post_init__(self) -> None:
         api.check_repo(self.repo)
+        if self.label is not None:
+            _check_label(self.label)
+        if self.checks not in ("passing", "any"):
+            raise ValueError(f"checks must be 'passing' or 'any', got {self.checks!r}")
 
     @property
     def source(self) -> Source:
         return _PULL_REQUEST_SOURCE
 
     def start(self) -> GitHubPullRequestsTrigger:
-        return GitHubPullRequestsTrigger(self.repo)
+        return GitHubPullRequestsTrigger(self.repo, self.label, self.checks)

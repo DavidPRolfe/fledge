@@ -144,7 +144,8 @@ for feedback in until(reviewer.approves(REVIEW, repo), max_rounds=3):
 | `open_pull_request(agent, repo, draft=False)` | Has the agent commit, push and open a pull request. Returns a `PullRequest`. |
 | `push(agent, pr)` | Has the agent merge in anything new on the remote branch, commit and push. |
 | `mark_ready(pr)` | Takes a draft pull request out of draft. |
-| `checkout_pull_request(work)` | Clones the repository and checks out a pull request found by `GitHubPullRequests`. Returns a `PullRequest`. |
+| `checkout_pull_request(work)` | Clones the repository and checks out the head of a pull request found by `GitHubPullRequests`. Returns a `PullRequest`. |
+| `each_push(pr, checks="passing")` | Loops over the checked-out commit and then each commit pushed to the pull request, moving the checkout to it. Ends when the pull request is merged. |
 | `comment(pr, body, key=None)` | Comments on the pull request. With a `key`, later calls edit that comment instead of posting another. |
 | `merge(pr, method="squash")` | Merges the pull request if its head is still the checked-out commit. |
 
@@ -155,10 +156,11 @@ on `origin` at the local `HEAD`, and one open pull request.
 
 ### Existing pull requests
 
-`GitHubPullRequests(repo="owner/name")` starts a run for each commit of a pull
-request that is out of draft with passing checks, whoever opened it. A new
-push that passes its checks starts a new run. Start the workflow with
-`checkout_pull_request`:
+`GitHubPullRequests(repo="owner/name")` starts one run for each pull request,
+whoever opened it, once it is out of draft with passing checks. The run
+follows the pull request from there: later pushes belong to the same run.
+Pass `label="name"` to take only pull requests carrying that label. Start the
+workflow with `checkout_pull_request`:
 
 ```python
 @workflow(trigger=GitHubPullRequests(repo="owner/name"))
@@ -170,8 +172,41 @@ def label_size(run: Run) -> None:
 
 `pr.repo.base` is the branch the pull request targets, so a step can diff
 `origin/{repo.base}...HEAD` to see the change.
+
+To act again whenever someone pushes, loop over `each_push`. It gives the
+commit that is checked out, then waits for each new push to pass its checks
+and checks it out. The loop ends when the pull request is merged:
+
+```python
+@workflow(trigger=GitHubPullRequests(repo="owner/name"))
+def label_size(run: Run) -> None:
+    pr = checkout_pull_request(run.work)
+    for commit in each_push(pr):
+        files = changed_files(pr.repo)
+        comment(pr, f"{len(files)} files changed at {commit[:7]}.", key="size")
+```
+
 [`examples/jev_automerge.py`](https://github.com/fledge-factory/fledge/blob/main/examples/jev_automerge.py)
-rates each pull request's risk in a custom step and merges the low-risk ones.
+rates a pull request's risk after each push in a custom step and merges it
+once the risk is low.
+
+With `checks="any"` the run starts as soon as a pull request is out of draft,
+whatever its checks say, so it can take the pull request from a failing build
+to merged:
+
+```python
+@workflow(
+    trigger=GitHubPullRequests(
+        repo="owner/name", label="dependencies", checks="any"
+    )
+)
+def upgrades(run: Run) -> None:
+    pr = checkout_pull_request(run.work)
+    for feedback in until(checks_green(pr), max_rounds=5):
+        implementer.prompt(feedback, pr.repo)
+        push(implementer, pr)
+    merge(pr)
+```
 
 ## Sandboxes
 
