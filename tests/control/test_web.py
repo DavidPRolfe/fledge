@@ -435,6 +435,42 @@ async def test_runs_show_their_source(client: httpx.AsyncClient, store: Store) -
     assert unlinked_chip in unlinked_page
 
 
+async def test_run_page_links_the_pull_requests_the_run_opened(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    step, token = await make_step(store, run, 0, "open")
+    url = "https://github.com/acme/api/pull/7"
+    for body in [
+        {"url": url, "state": "draft"},
+        {"url": url, "state": "open"},
+        {"url": "javascript:x", "state": "open"},
+    ]:
+        response = await client.post(
+            f"/internal/step-runs/{step.id}/pull-requests",
+            json=body,
+            headers=bearer(token),
+        )
+        assert response.status_code == 204
+
+    page = (await client.get(f"/runs/{run.id}")).text
+    live = (await client.get(f"/runs/{run.id}/live?after=0")).text
+    detail = (await client.get(f"/api/runs/{run.id}")).json()
+
+    link = (
+        f'<a class="source" href="{url}"><span class="source-kind">PR</span>'
+        f'<span class="source-ref" title="{url}">#7</span>'
+        '<span class="pill pill-open">open</span></a>'
+    )
+    assert link in page
+    assert link in live
+    assert 'href="javascript:x"' not in page
+    assert detail["pull_requests"] == [
+        {"url": url, "state": "open"},
+        {"url": "javascript:x", "state": "open"},
+    ]
+
+
 async def test_run_page_renders_calls_and_guidance(
     client: httpx.AsyncClient, store: Store
 ) -> None:

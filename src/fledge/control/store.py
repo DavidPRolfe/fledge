@@ -16,7 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import JsonValue, TypeAdapter
 
 from fledge.control.web.workflow_metrics import WorkflowMetrics
-from fledge.core import WorkItem
+from fledge.core import PullRequestState, WorkItem
 from fledge.engine import CallKind
 from fledge.harnesses import Usage
 from fledge.triggers import Source
@@ -168,6 +168,14 @@ def _columns(row_type: "type[DataclassInstance]") -> sql.Composed:
     return sql.SQL(", ").join(sql.Identifier(field.name) for field in fields(row_type))
 
 
+@dataclass(frozen=True)
+class PullRequestRow:
+    run_id: UUID
+    url: str
+    state: PullRequestState
+    created_at: datetime
+
+
 # A run's cost is not a column of runs but the sum over its usage rows, which
 # is NULL when none of them has a cost.
 _RUN = sql.SQL(", ").join(
@@ -180,6 +188,7 @@ _CALL = _columns(CallRow)
 _EVENT = _columns(Event)
 _GUIDANCE = _columns(Guidance)
 _USAGE = _columns(UsageRow)
+_PULL_REQUEST = _columns(PullRequestRow)
 _FILES = TypeAdapter(dict[str, str])
 
 
@@ -684,6 +693,32 @@ class Store:
             await conn.execute(
                 "UPDATE runs SET merged_at = %s WHERE id = %s", (at, run_id)
             )
+
+    async def record_pull_request(
+        self, run_id: UUID, url: str, state: PullRequestState
+    ) -> None:
+        """Add the pull request to the run, or update its state. Latest report wins."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO pull_requests (run_id, url, state) VALUES (%s, %s, %s) "
+                "ON CONFLICT (run_id, url) DO UPDATE SET state = excluded.state",
+                (run_id, url, state),
+            )
+
+    async def list_pull_requests(self, run_id: UUID) -> list[PullRequestRow]:
+        """Oldest first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=class_row(PullRequestRow)) as cur,
+        ):
+            await cur.execute(
+                sql.SQL(
+                    "SELECT {} FROM pull_requests WHERE run_id = %s "
+                    "ORDER BY created_at, url"
+                ).format(_PULL_REQUEST),
+                (run_id,),
+            )
+            return await cur.fetchall()
 
     async def add_guidance(
         self,

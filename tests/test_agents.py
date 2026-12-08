@@ -13,7 +13,7 @@ from fledge.agents import Agent, Review, run_turn
 from fledge.builtin.triggers import GitHubIssues
 from fledge.checks import Feedback, FeedbackItem, until
 from fledge.control.store import CallRow
-from fledge.core import Repo, Run, Sandbox, WorkItem
+from fledge.core import PullRequestState, Repo, Run, Sandbox, WorkItem
 from fledge.engine import (
     Failed,
     Outcome,
@@ -272,6 +272,9 @@ class FakeContext:
 
     def record_merge(self, at: datetime) -> None:
         del at
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        del url, state
 
     def log(self, message: str) -> None:
         self.logs.append(message)

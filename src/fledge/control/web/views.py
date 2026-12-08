@@ -65,6 +65,7 @@ from fledge.control.web.schemas import (
     CallOut,
     EventOut,
     GuidanceOut,
+    PullRequestOut,
     RunDetail,
     RunOut,
 )
@@ -194,6 +195,21 @@ def _source(run: RunOut) -> Element:
     if run.url is not None and _is_web_url(run.url):
         return a(".source", href=run.url)[parts]
     return span(".source")[parts]
+
+
+def _pull_requests(pulls: Sequence[PullRequestOut], *, oob: bool) -> Element:
+    """Keyed by id so the live poll can replace it as pull requests appear."""
+    links = [
+        a(".source", href=pr.url)[
+            span(".source-kind")["PR"],
+            span(".source-ref", title=pr.url)["#" + pr.url.rsplit("/", 1)[-1]],
+            span(f".pill.pill-{pr.state}")[pr.state],
+        ]
+        # Same trust rule as `_source`: only web URLs become links.
+        for pr in pulls
+        if _is_web_url(pr.url)
+    ]
+    return span("#pull-requests", hx_swap_oob="true" if oob else None)[links]
 
 
 def _full_time(value: datetime) -> str:
@@ -868,7 +884,9 @@ def run_page(
         f"{run.title} - fledge",
         [
             h1[run.title],
-            p(".run-source")[_source(run)],
+            p(".run-source")[
+                _source(run), _pull_requests(detail.pull_requests, oob=False)
+            ],
             _run_status(run, view),
             p("#cancel-message.error"),
             run_metrics.breakdown(detail.calls, metrics),
@@ -937,6 +955,7 @@ def run_live(  # noqa: PLR0913 - one argument per thing the poll carries
         updates.append(div(hx_swap_oob="beforeend:#thread")[added])
     return fragment[
         _run_status(detail.run, view),
+        _pull_requests(detail.pull_requests, oob=True),
         _agent_list(turns, view, oob=True),
         run_metrics.live(detail.calls, metrics),
         _calls_list(

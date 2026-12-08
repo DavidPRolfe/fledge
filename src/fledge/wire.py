@@ -7,6 +7,7 @@ Routes, all under the bearer token in STEP_TOKEN_ENV:
     POST /internal/step-runs/{id}/result           body StepResult
     POST /internal/step-runs/{id}/usage            body UsageIn
     POST /internal/step-runs/{id}/merged           body MergedIn
+    POST /internal/step-runs/{id}/pull-requests    body PullRequestIn
 """
 
 from decimal import Decimal
@@ -15,7 +16,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, JsonValue
 
-from fledge.core import WorkItem
+from fledge.core import PullRequestState, WorkItem
 
 API_URL_ENV = "FLEDGE_API_URL"
 STEP_RUN_ID_ENV = "FLEDGE_STEP_RUN_ID"
@@ -70,3 +71,8 @@ class UsageIn(BaseModel):
 
 class MergedIn(BaseModel):
     at: AwareDatetime
+
+
+class PullRequestIn(BaseModel):
+    url: str
+    state: PullRequestState

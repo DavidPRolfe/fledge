@@ -20,16 +20,24 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from fledge.core import NO_SANDBOX, Run, Sandbox, StepContext
+from fledge.core import NO_SANDBOX, PullRequestState, Run, Sandbox, StepContext
 from fledge.triggers import TriggerSpec
 
 logger = logging.getLogger(__name__)
 
 CallKind = Literal["step", "wait"]
 
-WaitPoll = Callable[[datetime, Callable[[datetime], None]], JsonValue]
-"""Evaluates a wait once, given when the wait began and what to call with the
-time the run's pull request merged, if the wait finds that out."""
+WaitPoll = Callable[
+    [
+        datetime,
+        Callable[[datetime], None],
+        Callable[[str, PullRequestState], None],
+    ],
+    JsonValue,
+]
+"""Evaluates a wait once, given when the wait began, what to call with the time
+the run's pull request merged, and what to call with a pull request's URL and
+state, if the wait finds those out."""
 
 
 class StepFailed(Exception):  # noqa: N818 - named for what a workflow author catches
