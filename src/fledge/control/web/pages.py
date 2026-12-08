@@ -20,7 +20,7 @@ from fledge.control.store import (
     Store,
     TerminalRunStatus,
 )
-from fledge.control.web import views, workflow_metrics
+from fledge.control.web import metrics_page, views, workflow_metrics
 from fledge.control.web.run_metrics import RunMetrics
 from fledge.control.web.schemas import (
     CallOut,
@@ -139,6 +139,10 @@ def _list_routes(store: Store) -> APIRouter:
         query = {"q": q, "workflow": workflow, "status": run_status}
         names = sorted(await store.last_run_times())
         return str(views.runs_page(names, query, await _run_list(store, page)))
+
+    @router.get("/metrics")
+    async def metrics(days: metrics_page.Period = "30") -> str:
+        return str(metrics_page.metrics_page(await metrics_page.load(store, days)))
 
     return router
 
