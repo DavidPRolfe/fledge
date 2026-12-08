@@ -48,6 +48,8 @@ JSON, so use built-in types, dataclasses or Pydantic models. Use
 | `run_id`, `work` | The run's id and work item. |
 | `workspace` | The directory shared by the run's containers. |
 | `log(message)` | Write a line to the run's event log. |
+| `record_usage(agent, usage)` | Add tokens and cost to the run's metrics, for a step that calls a model itself. `usage` is a `fledge.harnesses.Usage`. |
+| `record_merge(at)` | Record when the run's pull request merged, which gives the run its time to merge. |
 
 Steps receive the environment variables named in
 [`FLEDGE_STEP_SECRETS`](reference.md#settings). Add a name there to pass a
@@ -115,7 +117,8 @@ so transient network errors need no handling.
 
 `WaitContext` has `run`, `started_at` (when this wait began) and `since` (when
 the surrounding `until` loop last yielded feedback). Use `since` to pick out
-what is new, as `merged` does for comments.
+what is new, as `merged` does for comments. Call `ctx.record_merge(at)` when
+the wait sees the run's pull request merged, to give the run its time to merge.
 
 ## Harnesses
 
@@ -166,6 +169,20 @@ A harness is a dataclass or Pydantic model, with its options as fields. The
 Call `on_event` with progress lines to show them in the run's event log.
 `run_cli` runs a CLI in the workdir with the prompt on stdin and gives you its
 output line by line.
+
+To have the agent's spend show in the run's metrics, return what the turn
+used as `TurnResult.usage`, a `fledge.harnesses.Usage`:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | The model the turn ran on, or `None`. |
+| `input_tokens` | Every input token, cached ones included. |
+| `cached_input_tokens` | The input tokens read from cache. |
+| `output_tokens` | The tokens the agent wrote. |
+| `cost_usd` | The turn's cost in dollars, or `None` when the CLI reports tokens only. |
+
+Report the turn's own usage. If the CLI reports a session's running total,
+keep the last total in `state_dir` and return the difference.
 
 Run the CLI in its non-interactive mode with permission prompts off. Install
 it in a [custom image](#custom-image) and add its API key's variable name to
