@@ -215,14 +215,14 @@ def record(  # noqa: PLR0913 - one argument per journal column
     )
 
 
-def named[C: Callable[..., object]](obj: C | type) -> FunctionType | type:
+def named(obj: Callable[..., object]) -> FunctionType | type:
     """The function or class itself, which is what has a `__name__`."""
     if not isinstance(obj, FunctionType | type):
         raise TypeError(f"{obj!r} must be a function or a class")
     return obj
 
 
-def ref(obj: Callable[..., object] | type) -> str:
+def ref(obj: Callable[..., object]) -> str:
     """Where a module-level function or class can be imported from."""
     obj = named(obj)
     if "<locals>" in obj.__qualname__:
