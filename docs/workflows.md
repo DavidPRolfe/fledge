@@ -71,7 +71,8 @@ so each prompt continues where the last one left off. Give each agent in a
 workflow its own name.
 
 To use Codex, add `CODEX_API_KEY` to `.env` and to
-[`FLEDGE_STEP_SECRETS`](reference.md#settings).
+[`FLEDGE_STEP_SECRETS`](reference.md#settings), or `CODEX_AUTH_JSON` to use
+a ChatGPT plan.
 
 ### Structured answers
 

@@ -6,6 +6,7 @@ in the Codex repository; they have not been checked against a live CLI here.
 
 import json
 import logging
+import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -280,6 +281,20 @@ def _turn_result(
     )
 
 
+def _install_chatgpt_login(codex_home: Path) -> None:
+    """Give Codex the ChatGPT login in CODEX_AUTH_JSON, if one is set.
+
+    An auth.json already in CODEX_HOME is kept: Codex rewrites it when it
+    refreshes the tokens, and the refreshed copy must carry to later turns.
+    """
+    login = os.environ.get("CODEX_AUTH_JSON")
+    auth_file = codex_home / "auth.json"
+    if login is None or auth_file.exists():
+        return
+    auth_file.touch(mode=0o600)
+    auth_file.write_text(login)
+
+
 @dataclass(frozen=True)
 class Codex:
     model: str | None = None
@@ -300,6 +315,7 @@ class Codex:
         ]
         if self.model is not None:
             argv += ["--model", self.model]
+        _install_chatgpt_login(turn.state_dir)
         progress = _Turn()
         # The schema file goes outside the workdir so it never lands in a commit.
         with tempfile.TemporaryDirectory() as scratch:

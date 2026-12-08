@@ -395,6 +395,34 @@ def test_state_dir_reaches_the_cli(
     assert env[variable] == str(tmp_path / "state")
 
 
+def test_codex_gets_the_chatgpt_login(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_AUTH_JSON", '{"auth_mode": "chatgpt"}')
+    cli = fake_cli(tmp_path, CODEX_OK)
+
+    Codex(executable=str(cli.path)).run_turn(make_turn(workspace), lambda _: None)
+
+    auth_file = tmp_path / "state" / "auth.json"
+    assert auth_file.read_text() == '{"auth_mode": "chatgpt"}'
+    assert auth_file.stat().st_mode & 0o777 == 0o600
+
+
+def test_codex_keeps_a_login_it_refreshed(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_AUTH_JSON", '{"tokens": "original"}')
+    auth_file = tmp_path / "state" / "auth.json"
+    auth_file.write_text('{"tokens": "refreshed"}')
+    cli = fake_cli(tmp_path, CODEX_OK[1:])
+
+    Codex(executable=str(cli.path)).run_turn(
+        make_turn(workspace, session_id="thread-1"), lambda _: None
+    )
+
+    assert auth_file.read_text() == '{"tokens": "refreshed"}'
+
+
 @pytest.mark.parametrize(
     ("harness_type", "events"), [(ClaudeCode, CLAUDE_OK), (Codex, CODEX_OK)]
 )
