@@ -208,6 +208,10 @@ def upgrades(run: Run) -> None:
     merge(pr)
 ```
 
+[`examples/dependency_updates.py`](https://github.com/fledge-factory/fledge/blob/main/examples/dependency_updates.py)
+merges Dependabot's pull requests, has an agent fix the code when an update
+breaks CI, and leaves updates that need a significant migration for a person.
+
 ### Linear issues
 
 `LinearIssues(team="ENG", label="fledge", repo="owner/name")` starts a run for
