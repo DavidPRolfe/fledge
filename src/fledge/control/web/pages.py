@@ -4,7 +4,7 @@ Buttons post here rather than to the JSON API so that htmx gets HTML back: a
 message to show on failure, or a refresh on success.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Literal, get_args
 from uuid import UUID
@@ -81,7 +81,7 @@ async def _run_list(store: Store, page: RunPage) -> views.RunList:
     )
 
 
-def _list_routes(store: Store) -> APIRouter:
+def _list_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
     """The pages that list runs: the workflows, one workflow, and all runs."""
     router = APIRouter(default_response_class=HTMLResponse)
 
@@ -92,7 +92,7 @@ def _list_routes(store: Store) -> APIRouter:
     async def index() -> str:
         active = await _items(store, await store.list_active_runs())
         last_run = await store.last_run_times()
-        return str(views.workflows_page(active, last_run))
+        return str(views.workflows_page(active, last_run, load_errors))
 
     @router.get("/workflows/{name}")
     async def workflow(
@@ -147,9 +147,9 @@ def _list_routes(store: Store) -> APIRouter:
     return router
 
 
-def page_routes(store: Store) -> APIRouter:
+def page_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
     router = APIRouter(default_response_class=HTMLResponse)
-    router.include_router(_list_routes(store))
+    router.include_router(_list_routes(store, load_errors))
 
     @router.get("/runs/{run_id}")
     async def run_page(run_id: UUID, agent: str | None = None) -> str:

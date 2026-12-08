@@ -1,5 +1,6 @@
 """The public API used by the web view and the CLI. Unauthenticated in the MVP."""
 
+from collections.abc import Mapping
 from typing import Annotated
 from uuid import UUID
 
@@ -15,8 +16,13 @@ from fledge.control.web.schemas import (
 )
 
 
-def public_routes(store: Store) -> APIRouter:
+def public_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
     router = APIRouter(prefix="/api")
+
+    @router.get("/workflow-errors")
+    async def workflow_errors() -> dict[str, str]:
+        """Workflows that failed to load, with the reason."""
+        return dict(load_errors)
 
     @router.get("/runs")
     async def list_runs() -> list[RunOut]:

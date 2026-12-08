@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 from fledge.control.poller import Poller
+from fledge.control.serve import check_triggers
 from fledge.control.settings import Settings
 from fledge.control.snapshots import TriggerBinding
 from fledge.control.store import Store, WorkflowRef
@@ -132,3 +133,20 @@ async def test_one_failing_trigger_does_not_block_another(
     [run] = await store.list_runs()
     assert run.workflow == "healthy"
     assert "polling the trigger of workflow 'broken' failed" in caplog.text
+
+
+class FailingCheckTrigger(FakeTrigger):
+    def check(self) -> None:
+        raise ConnectionError("301 Moved Permanently")
+
+
+async def test_failing_trigger_check_unbinds_only_that_workflow() -> None:
+    bindings = {
+        **bind("good", FakeTrigger()),
+        **bind("review", FailingCheckTrigger()),
+    }
+
+    errors = await check_triggers(bindings)
+
+    assert list(bindings) == ["good"]
+    assert errors == {"review": "ConnectionError: 301 Moved Permanently"}
