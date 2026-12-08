@@ -76,8 +76,8 @@ Within 30 seconds a run appears in the web view. Open it to follow along:
 2. `implementer` works on the issue. The agent's activity streams into the
    event log.
 3. The agent pushes and opens a draft pull request.
-4. `checks_green` waits for CI. If a check fails, the agent gets the failure
-   and pushes a fix.
+4. `checks_green` waits for CI. If a check fails or the branch conflicts with
+   its base, the agent gets the failure and pushes a fix.
 5. `mark_ready` takes the pull request out of draft.
 6. `merged` waits for you.
 

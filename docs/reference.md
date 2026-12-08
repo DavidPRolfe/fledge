@@ -31,7 +31,8 @@ Fledge is configured with environment variables. With the bundled
 | `LINEAR_API_KEY` | Reading Linear issues and their comments, for the `LinearIssues` trigger. |
 | `ANTHROPIC_API_KEY` | Claude Code, with an API key. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code, with a Pro or Max subscription. Get one from `claude setup-token`. |
-| `CODEX_API_KEY` | Codex. Add it to `FLEDGE_STEP_SECRETS` as well. |
+| `CODEX_API_KEY` | Codex, with an API key. Add it to `FLEDGE_STEP_SECRETS` as well. |
+| `CODEX_AUTH_JSON` | Codex, with a ChatGPT plan. The contents of `~/.codex/auth.json` after `codex login`. Add it to `FLEDGE_STEP_SECRETS` as well. |
 
 ## CLI
 

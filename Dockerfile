@@ -15,7 +15,7 @@ RUN apt-get update \
         "@openai/codex@${CODEX_VERSION}" \
     && npm cache clean --force
 
-COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./

@@ -93,6 +93,8 @@ class _PullRequest(BaseModel):
     merged_at: datetime | None
     head: _Head
     base: _Base
+    mergeable: bool | None = None
+    """None while GitHub is still working it out, and in pull request lists."""
 
 
 class _Message(BaseModel):
@@ -584,6 +586,15 @@ def _has_actions_workflows(client: httpx.Client, pr: PullRequest, sha: str) -> b
     return any(entry.name.endswith((".yml", ".yaml")) for entry in entries)
 
 
+def _conflict_feedback(pr: PullRequest) -> FeedbackItem:
+    base = pr.repo.base
+    return FeedbackItem(
+        "GitHub",
+        f"{pr.repo.branch} has conflicts with {base}. Fetch origin, merge "
+        f"origin/{base} into {pr.repo.branch}, resolve the conflicts and commit.",
+    )
+
+
 def ci_verdict(
     client: httpx.Client, pr: PullRequest, started_at: datetime, now: datetime
 ) -> Verdict:
@@ -594,9 +605,12 @@ def ci_verdict(
     if state.state == "closed":
         return Stopped()
     ci = _ci(client, pr, state.head.sha)
-    if ci.failures:
-        return Feedback(ci.failures)
-    if ci.pending:
+    failures = list(ci.failures)
+    if state.mergeable is False:
+        failures.insert(0, _conflict_feedback(pr))
+    if failures:
+        return Feedback(failures)
+    if ci.pending or state.mergeable is None:
         return Pending()
     # Counted from when the wait began, not from the loop's last feedback:
     # the agent's fix may take longer than the grace period, and its push

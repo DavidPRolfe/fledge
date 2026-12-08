@@ -276,6 +276,7 @@ class FakeGitHub:
     graphql_errors: list[Json] = field(default_factory=list)
     workflow_files: list[str] | None = field(default_factory=lambda: ["ci.yml"])
     """What the head commit's .github/workflows holds; None if it is absent."""
+    mergeable: bool | None = True
     login: str = "fledge-bot"
     page_size: int = 100
     requests: list[httpx.Request] = field(default_factory=list)
@@ -367,6 +368,7 @@ class FakeGitHub:
             "merged_at": self.merged_at,
             "head": {"sha": SHA, "ref": "feature"},
             "base": {"ref": "main"},
+            "mergeable": self.mergeable,
         }
 
     def client(self) -> httpx.Client:
@@ -794,6 +796,35 @@ def test_checks_green(
     repo: Repo, github: FakeGitHub, now: datetime, expected: object
 ) -> None:
     assert pulls.ci_verdict(github.client(), pull_request(repo), SINCE, now) == expected
+
+
+def test_checks_green_reports_a_conflict_with_the_base_alongside_failures(
+    repo: Repo,
+) -> None:
+    github = FakeGitHub(
+        mergeable=False,
+        check_runs=[check_run(1, "lint"), check_run(2, "test", conclusion="failure")],
+        logs={2: "boom"},
+    )
+
+    verdict = pulls.ci_verdict(github.client(), pull_request(repo), SINCE, SINCE)
+
+    assert isinstance(verdict, Feedback)
+    conflict, failure = verdict.items
+    assert conflict == FeedbackItem(
+        "GitHub",
+        f"{repo.branch} has conflicts with main. Fetch origin, merge origin/main "
+        f"into {repo.branch}, resolve the conflicts and commit.",
+    )
+    assert failure.author == "test"
+
+
+def test_checks_green_waits_while_github_works_out_mergeability(repo: Repo) -> None:
+    github = FakeGitHub(mergeable=None, check_runs=[check_run(1, "lint")])
+
+    verdict = pulls.ci_verdict(github.client(), pull_request(repo), SINCE, SINCE)
+
+    assert verdict == Pending()
 
 
 def job(id_: int, name: str, *, status: str = "completed", conclusion: str) -> Json:
