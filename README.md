@@ -8,9 +8,10 @@ coding agents on them in containers, and follows each change until it is
 merged. The workflow is a Python function, so the loops, branches and gates
 are ordinary code.
 
-GitHub issues and pull requests, Claude Code and Codex work out of the box.
-Each of them sits behind an extension point, so the factory fits the systems
-you already run: if your tickets live somewhere else, you add a trigger for it.
+Common ticket sources and coding agents work out of the box, such as GitHub
+issues and Claude Code. Each sits behind an extension point, so the factory
+fits the systems you already run: if your tickets live somewhere else, you add
+a trigger for it.
 
 [Website](https://fledge.sh) · [Docs](https://fledge-factory.github.io/fledge/) · [Examples](examples/)
 
