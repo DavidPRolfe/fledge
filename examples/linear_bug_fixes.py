@@ -2,23 +2,31 @@
 
 One run follows each unfinished issue of the Linear team that carries the Bug
 label. An agent reproduces the bug in a failing test, fixes it and opens a
-pull request. It then answers failing checks, reviews and comments until the
-pull request is merged.
+pull request. It then answers failing checks, reviews and comments, and the
+workflow merges the pull request as soon as GitHub allows it: once the reviews
+and checks the repository requires have passed.
+
+`merged_when_able` is a custom wait: the built-in `merged`, with the merge
+added.
 
 Add LINEAR_API_KEY to `.env` for the trigger.
 """
 
-from fledge import Agent, Run, until, workflow
+from fledge import Agent, Run, Verdict, WaitContext, until, wait, workflow
 from fledge.builtin.github import (
+    PullRequest,
+    api,
     checks_green,
     mark_ready,
-    merged,
     open_pull_request,
     push,
 )
+from fledge.builtin.github.pulls import review_verdict
 from fledge.builtin.harnesses import ClaudeCode
 from fledge.builtin.triggers import LinearIssues
 from fledge.git import clone_repo
+
+REPO = "owner/name"
 
 FIX = """\
 Fix this bug in the repository in the current working directory.
@@ -40,7 +48,22 @@ a short summary of the cause and the fix.
 fixer = Agent("fixer", ClaudeCode())
 
 
-@workflow(trigger=LinearIssues(team="ENG", label="Bug", repo="owner/name"))
+@wait
+def merged_when_able(ctx: WaitContext, pr: PullRequest) -> Verdict:
+    """Passes when the pull request is merged, and merges it once GitHub allows.
+
+    Until then, the feedback is new reviews and comments, and failing checks.
+    """
+    with api.client(api.token()) as client:
+        # GitHub refuses while a required review or check is missing, and the
+        # verdict below is the same whether this merged it or a person did.
+        client.put(
+            f"/repos/{REPO}/pulls/{pr.number}/merge", json={"merge_method": "squash"}
+        )
+        return review_verdict(client, pr, ctx.since, ctx.record_merge)
+
+
+@workflow(trigger=LinearIssues(team="ENG", label="Bug", repo=REPO))
 def linear_bug_fixes(run: Run) -> None:
     repo = clone_repo(run.work.repo_url)
     fixer.prompt(FIX.format(work=run.work), repo)
@@ -52,6 +75,6 @@ def linear_bug_fixes(run: Run) -> None:
     mark_ready(pr)
 
     # If the pull request is closed without merging, the run is cancelled.
-    for feedback in until(merged(pr), max_rounds=20):
+    for feedback in until(merged_when_able(pr), max_rounds=20):
         fixer.prompt(feedback, repo)
         push(fixer, pr)
