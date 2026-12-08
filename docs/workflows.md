@@ -120,7 +120,7 @@ except RoundsExhausted:
 | --- | --- | --- |
 | `agent.approves(prompt, repo)` | The agent approves. | The agent's comments. |
 | `command(argv, repo)` | The command exits 0 in the repository. | The end of its output. |
-| `checks_green(pr)` | CI on the pull request's head commit is green. | Failing checks, with the end of the job log for GitHub Actions. |
+| `checks_green(pr)` | CI on the pull request's head commit is green and the branch has no conflicts with its base. | Failing checks, with the end of the job log for GitHub Actions, and conflicts with the base. |
 | `merged(pr)` | The pull request is merged. | New reviews and comments, and failing checks. |
 
 `command` is in `fledge.builtin.checks`; `checks_green` and `merged` are in
