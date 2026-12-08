@@ -94,8 +94,7 @@ if not triage.actionable:
 ## Gates
 
 `until(check, max_rounds=n)` evaluates a check and yields its feedback until
-it passes. The loop body decides what to do with the feedback, which is
-usually to hand it to an agent:
+it passes. The loop body usually hands the feedback to an agent:
 
 ```python
 for feedback in until(checks_green(pr), max_rounds=5):
@@ -123,7 +122,7 @@ except RoundsExhausted:
 | `checks_green(pr)` | CI on the pull request's head commit is green and the branch has no conflicts with its base. | Failing checks, with the end of the job log for GitHub Actions, and conflicts with the base. |
 | `merged(pr)` | The pull request is merged. | New reviews and comments, and failing checks. |
 
-`command` is in `fledge.builtin.checks`; `checks_green` and `merged` are in
+`command` is in `fledge.builtin.checks`. `checks_green` and `merged` are in
 `fledge.builtin.github`. Closing the pull request without merging cancels a run
 waiting on either of them.
 
@@ -158,8 +157,8 @@ on `origin` at the local `HEAD`, and one open pull request.
 ### Existing pull requests
 
 `GitHubPullRequests(repo="owner/name")` starts one run for each pull request,
-whoever opened it, once it is out of draft with passing checks. The run
-follows the pull request from there: later pushes belong to the same run.
+whoever opened it, once it is out of draft with passing checks. Later pushes
+to the pull request belong to the same run.
 Pass `label="name"` to take only pull requests carrying that label. Start the
 workflow with `checkout_pull_request`:
 
@@ -267,7 +266,7 @@ own modules and use relative imports:
 from .prompts import IMPLEMENT, REVIEW
 ```
 
-A plain function that calls steps and gates is a reusable piece of workflow:
+To reuse part of a workflow, put it in a function:
 
 ```python
 def agent_review(repo: Repo) -> None:
@@ -279,17 +278,18 @@ def agent_review(repo: Repo) -> None:
 
 Fledge runs a workflow by replay. Each time a run can advance, it calls the
 function again from the top. Calls that already finished return their recorded
-result immediately, and the run pauses at the first call that has not. This is
-what lets a run wait days for a review without holding a process or a
-container, and resume after a restart.
+result immediately, and the run pauses at the first call that has not. Because
+of this, a run can wait days for a review without holding a process or a
+container, and it resumes after a restart.
 
-Replay shapes how you write the function body:
+Replay puts some requirements on the function body:
 
-- **Keep it deterministic.** Do I/O, clock reads and randomness inside steps
-  and checks. Branching on their results is fine, since results are replayed.
-- **Use `except Exception`, not a bare `except:`.** Fledge pauses a run by
-  raising a `BaseException` through the function.
-- **Define steps, checks and harnesses at module level**, so containers can
+- Keep the function deterministic. Do I/O, clock reads and randomness inside
+  steps and checks. Branching on their results is fine, because results are
+  replayed.
+- Use `except Exception`, not a bare `except:`. Fledge pauses a run by raising
+  a `BaseException` through the function.
+- Define steps, checks and harnesses at module level so that containers can
   import them.
-- **Annotate step arguments and results**, using built-in types, dataclasses
-  or Pydantic models. They are stored as JSON.
+- Annotate step arguments and results with built-in types, dataclasses or
+  Pydantic models. They are stored as JSON.

@@ -6,9 +6,9 @@ nav_order: 2
 # What's fledge?
 
 Fledge runs coding agents on your tickets and follows each change through to
-a merged pull request. You define the process as a workflow: a Python function
-that says which agents do what, which checks must pass, and where a person
-steps in.
+a merged pull request. You define the process as a workflow, which is a Python
+function that says which agents do what, which checks must pass, and where a
+person steps in.
 
 ```python
 @workflow(trigger=GitHubIssues(repo="acme/api", label="fledge"))
@@ -29,16 +29,18 @@ def tickets(run: Run) -> None:
 
 ## Follow a change
 
-1. A **trigger** finds work. A built-in one watches a GitHub repository for
-   issues with a label, for example. This walk-through follows a GitHub issue.
+1. A **trigger** finds work. For example, a built-in one watches a GitHub
+   repository for issues with a label. This walk-through follows a GitHub
+   issue.
 2. Each issue starts a **run** of the workflow.
 3. The workflow calls **steps** and prompts **agents**. Each call runs in its
    own container, and all of a run's containers share a workspace holding the
    cloned repository and each agent's session.
-4. `until` loops on a **check**: an agent's review, a test command, CI, or the
-   pull request being merged. While the check has feedback, the loop body
-   hands it to an agent.
-5. You review the pull request on GitHub. Your comments are feedback too.
+4. `until` loops on a **check**, such as an agent's review, a test command,
+   CI, or the pull request being merged. While the check has feedback, the
+   loop body hands it to an agent.
+5. You review the pull request on GitHub. Your comments reach the agent as
+   feedback.
 6. When you merge, the run completes.
 
 A run that is waiting on CI or on you uses no container, so many runs can be

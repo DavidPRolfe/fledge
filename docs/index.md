@@ -5,10 +5,10 @@ nav_order: 1
 
 # Get started
 
-Fledge is an open source software factory. Point it at a repository and it
-turns issues into pull requests: coding agents implement each issue in
-containers, fix CI failures and review comments, and keep going until the pull
-request is merged. The process is a Python function you can read and change.
+Fledge is an open source software factory that turns a repository's issues
+into pull requests. Coding agents implement each issue in containers, then fix
+CI failures and respond to review comments until the pull request is merged.
+The process is a Python function you can read and change.
 
 This page takes one GitHub issue to a pull request on your machine.
 
@@ -60,8 +60,8 @@ Open <http://localhost:8000>. If your Docker socket is not at
 
 ## Run your first issue
 
-Create an issue in your repository and add the `fledge` label. A small,
-well-scoped change works best for a first run:
+Create an issue in your repository and add the `fledge` label. Pick a small
+change for the first run:
 
 ```
 Title: Add contribution guidance to the README
@@ -82,8 +82,8 @@ Within 30 seconds a run appears in the web view. Open it to follow along:
 6. `merged` waits for you.
 
 Review the pull request on GitHub as you would any other. Comments and
-requested changes go back to the agent, which pushes fixes. Merge the pull
-request when you are happy with it, and the run completes.
+requested changes go back to the agent, which pushes fixes. When you merge the
+pull request, the run completes.
 
 ## Next steps
 
