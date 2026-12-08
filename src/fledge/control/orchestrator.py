@@ -244,7 +244,7 @@ class Orchestrator:
 
     async def _poll(
         self, run: RunRow, call: engine.PendingCall, started_at: datetime
-    ) -> JsonValue | None:
+    ) -> JsonValue:
         # Guidance from a person answers whatever the run is waiting on.
         guidance = await self._store.claim_guidance(run.id)
         if guidance:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, fields
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import TracebackType
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 from uuid import UUID
 
 from psycopg import sql
@@ -20,6 +20,9 @@ from fledge.core import WorkItem
 from fledge.engine import CallKind
 from fledge.harnesses import Usage
 from fledge.triggers import Source
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
 TerminalRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -159,7 +162,7 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _columns(row_type: type) -> sql.Composed:
+def _columns(row_type: "type[DataclassInstance]") -> sql.Composed:
     # class_row builds each dataclass from columns of the same names, so the
     # select list is derived from the fields to keep the two in step.
     return sql.SQL(", ").join(sql.Identifier(field.name) for field in fields(row_type))
