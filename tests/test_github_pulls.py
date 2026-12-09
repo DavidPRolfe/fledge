@@ -1,3 +1,4 @@
+import gzip
 import json
 import subprocess
 from collections.abc import Callable
@@ -430,6 +431,78 @@ def test_find_pull_request_fails_unless_exactly_one_is_open(
 
     with pytest.raises(RuntimeError, match=f"found {count}"):
         pulls.find_pull_request(github.client(), repo)
+
+
+def test_client_revalidates_a_repeated_get_instead_of_refetching_it() -> None:
+    body = gzip.compress(b'{"number": 7}')
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("If-None-Match"))
+        if request.headers.get("If-None-Match") == '"v1"':
+            return httpx.Response(304)
+        return httpx.Response(
+            200,
+            headers={
+                "ETag": '"v1"',
+                "Content-Encoding": "gzip",
+                "Link": "<x>; rel=next",
+            },
+            content=body,
+        )
+
+    with api.client(CREDENTIAL, httpx.MockTransport(handler)) as client:
+        first = client.get(f"{REPO}/pulls/{uuid4()}")
+        second = client.get(first.url)
+
+    assert seen == [None, '"v1"']
+    assert first.json() == second.json() == {"number": 7}
+    assert second.status_code == 200
+    assert second.links["next"]["url"] == "x"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "message"),
+    [
+        pytest.param(
+            403,
+            {
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-used": "5000",
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-reset": str(
+                    int(datetime(2026, 12, 9, 19, 30, tzinfo=UTC).timestamp())
+                ),
+            },
+            "5000 of 5000 requests this hour. It resets at 19:30 UTC",
+            id="hourly",
+        ),
+        pytest.param(
+            429, {"retry-after": "60"}, "retry after 60 seconds", id="secondary"
+        ),
+    ],
+)
+def test_client_names_a_rate_limit_instead_of_a_bare_forbidden(
+    status: int, headers: dict[str, str], message: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, headers=headers, json={"message": "limited"})
+
+    with (
+        api.client(CREDENTIAL, httpx.MockTransport(handler)) as client,
+        pytest.raises(api.RateLimitError, match=message),
+    ):
+        client.get(f"{REPO}/pulls/{uuid4()}")
+
+
+def test_client_leaves_other_forbidden_responses_to_the_caller() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"message": "Resource not accessible"})
+
+    with api.client(CREDENTIAL, httpx.MockTransport(handler)) as client:
+        response = client.get(f"{REPO}/pulls/{uuid4()}")
+
+    assert response.status_code == 403
 
 
 def use_fake_github(monkeypatch: pytest.MonkeyPatch, github: FakeGitHub) -> list[str]:
