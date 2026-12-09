@@ -1185,7 +1185,11 @@ def test_merged_reports_a_conflict_with_the_base(repo: Repo) -> None:
     github = FakeGitHub(mergeable=False)
 
     verdict = pulls.review_verdict(
-        github.client(), pull_request(repo), SINCE, ignore_merge
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        ignore_merge,
+        record_pull_request=ignore_pull_request,
     )
 
     assert verdict == Feedback(
@@ -1203,7 +1207,11 @@ def test_merged_waits_while_github_works_out_mergeability(repo: Repo) -> None:
     github = FakeGitHub(mergeable=None)
 
     verdict = pulls.review_verdict(
-        github.client(), pull_request(repo), SINCE, ignore_merge
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        ignore_merge,
+        record_pull_request=ignore_pull_request,
     )
 
     assert verdict == Pending()
