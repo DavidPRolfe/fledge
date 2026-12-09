@@ -17,6 +17,7 @@ from fledge.builtin.github import (
     PullRequest,
     api,
     checks_green,
+    comment,
     mark_ready,
     open_pull_request,
     push,
@@ -60,7 +61,13 @@ def merged_when_able(ctx: WaitContext, pr: PullRequest) -> Verdict:
         client.put(
             f"/repos/{REPO}/pulls/{pr.number}/merge", json={"merge_method": "squash"}
         )
-        return review_verdict(client, pr, ctx.since, ctx.record_merge)
+        return review_verdict(
+            client,
+            pr,
+            ctx.since,
+            ctx.record_merge,
+            record_pull_request=ctx.record_pull_request,
+        )
 
 
 @workflow(trigger=LinearIssues(team="ENG", label="Bug", repo=REPO))
@@ -76,5 +83,6 @@ def linear_bug_fixes(run: Run) -> None:
 
     # If the pull request is closed without merging, the run is cancelled.
     for feedback in until(merged_when_able(pr), max_rounds=20):
-        fixer.prompt(feedback, repo)
+        reply = fixer.prompt(feedback, repo)
         push(fixer, pr)
+        comment(pr, reply)

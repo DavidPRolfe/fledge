@@ -28,7 +28,7 @@ from fledge.checks import (
     WaitContext,
     wait,
 )
-from fledge.core import Repo, StepContext, WorkItem
+from fledge.core import PullRequestState, Repo, StepContext, WorkItem
 from fledge.engine import RunStopped, step
 from fledge.git import clone, git
 
@@ -95,6 +95,14 @@ class _PullRequest(BaseModel):
     base: _Base
     mergeable: bool | None = None
     """None while GitHub is still working it out, and in pull request lists."""
+
+    @property
+    def summary(self) -> PullRequestState:
+        if self.merged_at is not None:
+            return "merged"
+        if self.state == "closed":
+            return "closed"
+        return "draft" if self.draft else "open"
 
 
 class _Message(BaseModel):
@@ -278,6 +286,7 @@ def verify_opened(ctx: StepContext, repo: Repo) -> PullRequest:
     check_pushed(repo, token)
     with api.client(token) as client:
         pull = find_pull_request(client, repo)
+        ctx.record_pull_request(pull.url, _pull_request(client, pull).summary)
     ctx.log(f"verified {repo.branch} is pushed and {pull.url} is open")
     return pull
 
@@ -329,6 +338,7 @@ def ready_for_review(client: httpx.Client, pr: PullRequest) -> None:
 def mark_ready(ctx: StepContext, pr: PullRequest) -> None:
     with api.client(api.token()) as client:
         ready_for_review(client, pr)
+    ctx.record_pull_request(pr.url, "open")
     ctx.log(f"marked {pr.url} ready for review")
 
 
@@ -454,6 +464,7 @@ def merge(
         merge_pull_request(client, pr, sha, method)
     # GitHub's answer to a merge does not say when it happened.
     ctx.record_merge(datetime.now(UTC))
+    ctx.record_pull_request(pr.url, "merged")
     ctx.log(f"merged {pr.url} at {sha}")
 
 
@@ -673,9 +684,12 @@ def review_verdict(
     pr: PullRequest,
     since: datetime,
     record_merge: Callable[[datetime], None],
+    *,
+    record_pull_request: Callable[[str, PullRequestState], None],
 ) -> Verdict:
     """What `merged` reports. Calls `record_merge` with when it merged."""
     state = _pull_request(client, pr)
+    record_pull_request(pr.url, state.summary)
     if state.merged_at is not None:
         record_merge(state.merged_at)
         return Passed()
@@ -690,19 +704,24 @@ def review_verdict(
         key=lambda found: found[0],
     )
     items = [FeedbackItem(login, body) for _, login, body in human]
+    if state.mergeable is False:
+        items.append(_conflict_feedback(pr))
     items += _ci(client, pr, state.head.sha).failures
     return Feedback(items) if items else Pending()
 
 
-def push_verdict(
+def push_verdict(  # noqa: PLR0913 - one argument per thing the poll reports
     client: httpx.Client,
     pr: PullRequest,
     after: str,
     checks: Checks,
     record_merge: Callable[[datetime], None],
+    *,
+    record_pull_request: Callable[[str, PullRequestState], None],
 ) -> Verdict:
     """What `pushed` reports. Calls `record_merge` with when it merged."""
     state = _pull_request(client, pr)
+    record_pull_request(pr.url, state.summary)
     if state.merged_at is not None:
         record_merge(state.merged_at)
         return Passed()
@@ -723,7 +742,14 @@ def push_verdict(
 def pushed(ctx: WaitContext, pr: PullRequest, after: str, checks: Checks) -> Verdict:
     """Passes when the pull request has a head other than `after`, or is merged."""
     with api.client(api.token()) as client:
-        return push_verdict(client, pr, after, checks, ctx.record_merge)
+        return push_verdict(
+            client,
+            pr,
+            after,
+            checks,
+            ctx.record_merge,
+            record_pull_request=ctx.record_pull_request,
+        )
 
 
 @step
@@ -782,4 +808,10 @@ def checks_green(ctx: WaitContext, pr: PullRequest) -> Verdict:
 def merged(ctx: WaitContext, pr: PullRequest) -> Verdict:
     """Passes when the pull request is merged; feedback for reviews and failures."""
     with api.client(api.token()) as client:
-        return review_verdict(client, pr, ctx.since, ctx.record_merge)
+        return review_verdict(
+            client,
+            pr,
+            ctx.since,
+            ctx.record_merge,
+            record_pull_request=ctx.record_pull_request,
+        )

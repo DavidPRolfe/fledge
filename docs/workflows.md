@@ -13,6 +13,7 @@ per work item and calls steps, agents and checks.
 from fledge import Agent, Run, until, workflow
 from fledge.builtin.github import (
     checks_green,
+    comment,
     mark_ready,
     merged,
     open_pull_request,
@@ -46,8 +47,9 @@ def tickets(run: Run) -> None:
     mark_ready(pr)
 
     for feedback in until(merged(pr), max_rounds=20):
-        implementer.prompt(feedback, repo)
+        reply = implementer.prompt(feedback, repo)
         push(implementer, pr)
+        comment(pr, reply)
 ```
 
 The function's name is the workflow's name. `run.work` is the ticket:
@@ -207,6 +209,10 @@ def upgrades(run: Run) -> None:
         push(implementer, pr)
     merge(pr)
 ```
+
+[`examples/dependency_updates.py`](https://github.com/fledge-factory/fledge/blob/main/examples/dependency_updates.py)
+merges Dependabot's pull requests, has an agent fix the code when an update
+breaks CI, and leaves updates that need a significant migration for a person.
 
 ### Linear issues
 

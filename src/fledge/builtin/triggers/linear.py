@@ -268,5 +268,9 @@ class LinearIssues:
     def source(self) -> Source:
         return _SOURCE
 
+    @property
+    def description(self) -> str:
+        return f"watching Linear team {self.team} for issues labelled {self.label}"
+
     def start(self) -> LinearIssuesTrigger:
         return LinearIssuesTrigger(self.team, self.label, self.repo)

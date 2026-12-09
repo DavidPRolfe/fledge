@@ -106,6 +106,10 @@ button.danger { background: var(--tint-red); }
 .pill-running { background: var(--tint-cyan); }
 .pill-succeeded { background: var(--tint-green); }
 .pill-failed { background: var(--tint-red); }
+.pill-draft { background: var(--tint-gray); }
+.pill-open { background: var(--tint-cyan); }
+.pill-merged { background: var(--tint-green); }
+.pill-closed { background: var(--tint-red); }
 .pill-approved { background: var(--tint-green); }
 .pill-changes { background: var(--tint-yellow); }
 
@@ -238,7 +242,8 @@ td.num { font: 13px var(--mono); }
 .source-ref { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a.source:hover .source-ref { text-decoration: underline; }
 .run-title { display: block; font-weight: 700; text-decoration: none; margin-bottom: 2px; }
-.run-source { margin: -4px 0 16px; }
+.run-source { margin: -4px 0 16px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#pull-requests { display: contents; }
 
 /* Metrics page: period switch, tiles, spend chart and the by-workflow table. */
 

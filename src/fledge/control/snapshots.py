@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from fledge.control.orchestrator import WorkflowLoadError
 from fledge.control.store import Store, WorkflowRef
 from fledge.engine import Workflow
 from fledge.triggers import Source, Trigger
@@ -29,9 +30,17 @@ class SnapshotLoader:
         workflows = self._workflows.get(snapshot_hash)
         if workflows is None:
             files = await self._store.get_snapshot_files(snapshot_hash)
-            workflows = self._workflows[snapshot_hash] = load_workflows(files)
+            try:
+                workflows = self._workflows[snapshot_hash] = load_workflows(files)
+            except Exception as err:
+                # Importing runs the snapshot's own code, which can fail in any
+                # way, and the same code fails the same way on every retry.
+                raise WorkflowLoadError(
+                    f"workflow snapshot {snapshot_hash[:12]} could not be loaded: "
+                    f"{type(err).__name__}: {err}"
+                ) from err
         if name not in workflows:
-            raise LookupError(
+            raise WorkflowLoadError(
                 f"workflow snapshot {snapshot_hash[:12]} has no workflow {name!r}"
             )
         return workflows[name]

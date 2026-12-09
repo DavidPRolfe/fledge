@@ -29,7 +29,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(store))
+    transport = httpx.ASGITransport(app=create_app(store, {}))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
@@ -139,7 +139,7 @@ def detail(calls: list[CallOut]) -> RunDetail:
         merged_at=None,
         cost_usd=None,
     )
-    return RunDetail(run=run, calls=calls, guidance=[])
+    return RunDetail(run=run, pull_requests=[], calls=calls, guidance=[])
 
 
 def test_run_page_splits_elapsed_time_into_steps_and_each_wait() -> None:
