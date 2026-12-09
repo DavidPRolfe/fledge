@@ -65,6 +65,7 @@ from fledge.control.web.schemas import (
     CallOut,
     EventOut,
     GuidanceOut,
+    PullRequestOut,
     RunDetail,
     RunOut,
 )
@@ -196,6 +197,21 @@ def _source(run: RunOut) -> Element:
     return span(".source")[parts]
 
 
+def _pull_requests(pulls: Sequence[PullRequestOut], *, oob: bool) -> Element:
+    """Keyed by id so the live poll can replace it as pull requests appear."""
+    links = [
+        a(".source", href=pr.url)[
+            span(".source-kind")["PR"],
+            span(".source-ref", title=pr.url)["#" + pr.url.rsplit("/", 1)[-1]],
+            span(f".pill.pill-{pr.state}")[pr.state],
+        ]
+        # Same trust rule as `_source`: only web URLs become links.
+        for pr in pulls
+        if _is_web_url(pr.url)
+    ]
+    return span("#pull-requests", hx_swap_oob="true" if oob else None)[links]
+
+
 def _full_time(value: datetime) -> str:
     return value.isoformat(sep=" ", timespec="seconds")
 
@@ -322,9 +338,12 @@ def _workflow_card(name: str, items: Sequence[RunItem]) -> Element:
 def workflows_page(
     active: Sequence[RunItem],
     last_run: Mapping[str, datetime],
+    triggers: Mapping[str, str],
     load_errors: Mapping[str, str],
 ) -> Element:
     by_workflow: dict[str, list[RunItem]] = {name: [] for name in last_run}
+    for name in triggers:
+        by_workflow.setdefault(name, [])
     for item in active:
         by_workflow.setdefault(item.run.workflow, []).append(item)
     busy = sorted(
@@ -363,7 +382,13 @@ def workflows_page(
                         li[
                             a(href=f"/workflows/{name}")[
                                 span(".mono")[name],
-                                span(".muted")["last run ", _time(last_run[name])],
+                                span(".muted")[
+                                    "last run ",
+                                    _time(last_run[name]),
+                                ]
+                                if name in last_run
+                                else span(".muted")["no runs yet"],
+                                name in triggers and span(".muted")[triggers[name]],
                             ]
                         ]
                         for name in idle
@@ -879,8 +904,16 @@ def run_page(
     return _page(
         f"{run.title} - fledge",
         [
+            nav(".breadcrumb.mono", aria_label="Breadcrumb")[
+                a(href="/")["Workflows"],
+                " / ",
+                a(href=f"/workflows/{run.workflow}")[run.workflow],
+                f" / {run.title}",
+            ],
             h1[run.title],
-            p(".run-source")[_source(run)],
+            p(".run-source")[
+                _source(run), _pull_requests(detail.pull_requests, oob=False)
+            ],
             _run_status(run, view),
             p("#cancel-message.error"),
             run_metrics.breakdown(detail.calls, metrics),
@@ -949,6 +982,7 @@ def run_live(  # noqa: PLR0913 - one argument per thing the poll carries
         updates.append(div(hx_swap_oob="beforeend:#thread")[added])
     return fragment[
         _run_status(detail.run, view),
+        _pull_requests(detail.pull_requests, oob=True),
         _agent_list(turns, view, oob=True),
         run_metrics.live(detail.calls, metrics),
         _calls_list(

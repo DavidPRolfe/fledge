@@ -81,18 +81,20 @@ async def _run_list(store: Store, page: RunPage) -> views.RunList:
     )
 
 
-def _list_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
+def _list_routes(
+    store: Store, triggers: Mapping[str, str], load_errors: Mapping[str, str]
+) -> APIRouter:
     """The pages that list runs: the workflows, one workflow, and all runs."""
     router = APIRouter(default_response_class=HTMLResponse)
 
-    # The web app is not given the loaded workflows, so the pages list the
-    # workflows that have runs. A removed workflow's runs stay reachable.
+    # The loaded workflows are listed even without runs; a removed workflow
+    # stays listed, and reachable, for as long as it has runs.
 
     @router.get("/")
     async def index() -> str:
         active = await _items(store, await store.list_active_runs())
         last_run = await store.last_run_times()
-        return str(views.workflows_page(active, last_run, load_errors))
+        return str(views.workflows_page(active, last_run, triggers, load_errors))
 
     @router.get("/workflows/{name}")
     async def workflow(
@@ -101,7 +103,7 @@ def _list_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
         before: UUID | None = None,
         after: UUID | None = None,
     ) -> str:
-        if name not in await store.last_run_times():
+        if name not in triggers and name not in await store.last_run_times():
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no workflow {name!r}")
         runs = [run for run in await store.list_active_runs() if run.workflow == name]
         search = RunSearch(workflow=name, statuses=get_args(TerminalRunStatus))
@@ -147,9 +149,11 @@ def _list_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
     return router
 
 
-def page_routes(store: Store, load_errors: Mapping[str, str]) -> APIRouter:
+def page_routes(
+    store: Store, triggers: Mapping[str, str], load_errors: Mapping[str, str]
+) -> APIRouter:
     router = APIRouter(default_response_class=HTMLResponse)
-    router.include_router(_list_routes(store, load_errors))
+    router.include_router(_list_routes(store, triggers, load_errors))
 
     @router.get("/runs/{run_id}")
     async def run_page(run_id: UUID, agent: str | None = None) -> str:

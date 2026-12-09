@@ -7,6 +7,7 @@ from fledge import Agent, engine
 from fledge.builtin.github.api import MissingTokenError
 from fledge.builtin.harnesses import ClaudeCode
 from fledge.builtin.triggers import GitHubIssues
+from fledge.control.orchestrator import WorkflowLoadError
 from fledge.control.snapshots import SnapshotLoader, start_triggers
 from fledge.control.store import Store, WorkflowRef
 from fledge.scaffold import write_github_workflow
@@ -158,8 +159,20 @@ async def test_snapshot_loader_returns_the_stored_snapshots_workflow(
 
         assert workflow is load_workflows(FILES)["tickets"]
         assert workflow is not load_workflows(edited)["tickets"]
-        with pytest.raises(LookupError, match="no workflow 'missing'"):
+        with pytest.raises(WorkflowLoadError, match="no workflow 'missing'"):
             await loader.workflow(snapshot_hash(FILES), "missing")
+
+
+@pytest.mark.anyio
+async def test_snapshot_loader_reports_an_unimportable_snapshot(
+    database_url: str,
+) -> None:
+    broken = {"broken.py": "import fledge.no_such_module\n"}
+    async with Store(database_url) as store:
+        await store.save_snapshot(snapshot_hash(broken), broken)
+
+        with pytest.raises(WorkflowLoadError, match="ModuleNotFoundError"):
+            await SnapshotLoader(store).workflow(snapshot_hash(broken), "any")
 
 
 def test_start_triggers_binds_each_workflow_to_its_snapshot() -> None:
@@ -223,3 +236,18 @@ def test_write_github_workflow_rejects_bad_arguments(
         write_github_workflow(tmp_path, name, repo, label)
 
     assert not any(tmp_path.iterdir())
+
+
+def test_a_step_bound_to_another_name_than_its_function_is_rejected() -> None:
+    source = """\
+from fledge import StepContext, step
+
+
+def _impl(ctx: StepContext) -> None: ...
+
+
+do_it = step(_impl)
+"""
+
+    with pytest.raises(TypeError, match=r"_impl is not"):
+        load_workflows(FILES | {"aliased.py": source})

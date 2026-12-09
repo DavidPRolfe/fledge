@@ -58,6 +58,11 @@ class TriggerSpec(Protocol):
     @property
     def source(self) -> Source: ...
 
+    @property
+    def description(self) -> str:
+        """What the trigger waits for, as the web view shows it."""
+        ...
+
     def start(self) -> Trigger:
         """Build the live trigger. Called once, in the control plane."""
         ...

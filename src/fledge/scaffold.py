@@ -20,6 +20,7 @@ pauses a run by raising one.
 from fledge import Agent, Run, until, workflow
 from fledge.builtin.github import (
     checks_green,
+    comment,
     mark_ready,
     merged,
     open_pull_request,
@@ -59,8 +60,9 @@ def {name}(run: Run) -> None:
 
     # If the pull request is closed without merging, the run is cancelled.
     for feedback in until(merged(pr), max_rounds=20):
-        implementer.prompt(feedback, repo)
+        reply = implementer.prompt(feedback, repo)
         push(implementer, pr)
+        comment(pr, reply)
 '''
 
 

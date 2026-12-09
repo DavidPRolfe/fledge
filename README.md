@@ -71,8 +71,9 @@ def tickets(run: Run) -> None:
 
     # If the pull request is closed without merging, the run is cancelled.
     for feedback in until(merged(pr), max_rounds=20):
-        implementer.prompt(feedback, repo)
+        reply = implementer.prompt(feedback, repo)
         push(implementer, pr)
+        comment(pr, reply)
 ```
 
 Edit it and run `docker compose restart fledge`. From here you can

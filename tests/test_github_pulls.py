@@ -1,3 +1,4 @@
+import gzip
 import json
 import subprocess
 from collections.abc import Callable
@@ -30,7 +31,7 @@ from fledge.builtin.github.api import MissingTokenError
 from fledge.builtin.triggers import GitHubIssues
 from fledge.checks import Feedback, FeedbackItem, Passed, Pending, Stopped, until
 from fledge.control.store import CallRow
-from fledge.core import Repo, Run, WorkItem
+from fledge.core import PullRequestState, Repo, Run, WorkItem
 from fledge.engine import PendingCall, workflow
 from fledge.harnesses import Harness, Turn, TurnResult, Usage
 
@@ -96,6 +97,10 @@ def ignore_merge(at: datetime) -> None:
     del at
 
 
+def ignore_pull_request(url: str, state: PullRequestState) -> None:
+    del url, state
+
+
 @dataclass
 class FakeContext:
     workspace: Path
@@ -111,6 +116,7 @@ class FakeContext:
     run_id: UUID = field(default_factory=uuid4)
     logs: list[str] = field(default_factory=list)
     merges: list[datetime] = field(default_factory=list)
+    pull_requests: list[tuple[str, PullRequestState]] = field(default_factory=list)
 
     def log(self, message: str) -> None:
         self.logs.append(message)
@@ -126,6 +132,9 @@ class FakeContext:
 
     def record_merge(self, at: datetime) -> None:
         self.merges.append(at)
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        self.pull_requests.append((url, state))
 
     def harness(self, agent: str) -> Harness:
         raise KeyError(agent)
@@ -371,6 +380,14 @@ class FakeGitHub:
             "mergeable": self.mergeable,
         }
 
+    @property
+    def summary(self) -> PullRequestState:
+        if self.merged_at is not None:
+            return "merged"
+        if self.state == "closed":
+            return "closed"
+        return "draft" if self.draft else "open"
+
     def client(self) -> httpx.Client:
         return httpx.Client(
             base_url="https://api.github.com",
@@ -416,6 +433,78 @@ def test_find_pull_request_fails_unless_exactly_one_is_open(
         pulls.find_pull_request(github.client(), repo)
 
 
+def test_client_revalidates_a_repeated_get_instead_of_refetching_it() -> None:
+    body = gzip.compress(b'{"number": 7}')
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("If-None-Match"))
+        if request.headers.get("If-None-Match") == '"v1"':
+            return httpx.Response(304)
+        return httpx.Response(
+            200,
+            headers={
+                "ETag": '"v1"',
+                "Content-Encoding": "gzip",
+                "Link": "<x>; rel=next",
+            },
+            content=body,
+        )
+
+    with api.client(CREDENTIAL, httpx.MockTransport(handler)) as client:
+        first = client.get(f"{REPO}/pulls/{uuid4()}")
+        second = client.get(first.url)
+
+    assert seen == [None, '"v1"']
+    assert first.json() == second.json() == {"number": 7}
+    assert second.status_code == 200
+    assert second.links["next"]["url"] == "x"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "message"),
+    [
+        pytest.param(
+            403,
+            {
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-used": "5000",
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-reset": str(
+                    int(datetime(2026, 12, 9, 19, 30, tzinfo=UTC).timestamp())
+                ),
+            },
+            "5000 of 5000 requests this hour. It resets at 19:30 UTC",
+            id="hourly",
+        ),
+        pytest.param(
+            429, {"retry-after": "60"}, "retry after 60 seconds", id="secondary"
+        ),
+    ],
+)
+def test_client_names_a_rate_limit_instead_of_a_bare_forbidden(
+    status: int, headers: dict[str, str], message: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, headers=headers, json={"message": "limited"})
+
+    with (
+        api.client(CREDENTIAL, httpx.MockTransport(handler)) as client,
+        pytest.raises(api.RateLimitError, match=message),
+    ):
+        client.get(f"{REPO}/pulls/{uuid4()}")
+
+
+def test_client_leaves_other_forbidden_responses_to_the_caller() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"message": "Resource not accessible"})
+
+    with api.client(CREDENTIAL, httpx.MockTransport(handler)) as client:
+        response = client.get(f"{REPO}/pulls/{uuid4()}")
+
+    assert response.status_code == 403
+
+
 def use_fake_github(monkeypatch: pytest.MonkeyPatch, github: FakeGitHub) -> list[str]:
     """Route the steps' and waits' GitHub client to the fake; returns tokens used."""
     tokens: list[str] = []
@@ -433,12 +522,11 @@ def test_verify_opened_checks_the_push_then_finds_the_pull_request(
     monkeypatch: pytest.MonkeyPatch, repo: Repo
 ) -> None:
     push_branch(repo)
-    github = FakeGitHub(open_pulls=[open_pull(5)])
+    github = FakeGitHub(open_pulls=[open_pull(5)], draft=True)
     tokens = use_fake_github(monkeypatch, github)
+    ctx = FakeContext(repo.path)
 
-    result = pulls.verify_opened.execute(
-        FakeContext(repo.path), {"repo": repo_json(repo)}
-    )
+    result = pulls.verify_opened.execute(ctx, {"repo": repo_json(repo)})
 
     assert result == {
         "repo": repo_json(repo),
@@ -446,6 +534,7 @@ def test_verify_opened_checks_the_push_then_finds_the_pull_request(
         "url": "https://github.com/acme/api/pull/5",
     }
     assert tokens == [CREDENTIAL]
+    assert ctx.pull_requests == [("https://github.com/acme/api/pull/5", "draft")]
 
 
 @pytest.mark.usefixtures("token")
@@ -467,11 +556,13 @@ def test_mark_ready_marks_a_draft_ready_with_graphql(
     github = FakeGitHub(draft=True)
     use_fake_github(monkeypatch, github)
     pr = pull_request(repo)
+    ctx = FakeContext(repo.path)
 
     mark_ready.execute(
-        FakeContext(repo.path),
-        {"pr": {"repo": repo_json(repo), "number": 5, "url": pr.url}},
+        ctx, {"pr": {"repo": repo_json(repo), "number": 5, "url": pr.url}}
     )
+
+    assert ctx.pull_requests == [(pr.url, "open")]
 
     assert github.paths() == [f"{REPO}/pulls/5", "/graphql"]
     body = json.loads(github.requests[1].content)
@@ -645,6 +736,7 @@ def test_merge_names_the_checked_out_commit(
 
     merge.execute(ctx, {"pr": pr_json(repo), "method": "rebase"})
 
+    assert ctx.pull_requests == [("https://github.com/acme/api/pull/5", "merged")]
     [merged_at] = ctx.merges
     assert before <= merged_at <= datetime.now(UTC)
     [request] = github.requests
@@ -1073,20 +1165,68 @@ def test_checks_green_reads_every_page_of_check_runs(repo: Repo) -> None:
 def test_merged(repo: Repo, github: FakeGitHub, expected: object) -> None:
     merges: list[datetime] = []
 
+    recorded: list[tuple[str, PullRequestState]] = []
     verdict = pulls.review_verdict(
-        github.client(), pull_request(repo), SINCE, merges.append
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        merges.append,
+        record_pull_request=lambda url, state: recorded.append((url, state)),
     )
 
     assert verdict == expected
     # Only a merge is recorded, and with the time GitHub gives for it.
     merged_at = [] if github.merged_at is None else [SINCE + timedelta(minutes=1)]
     assert merges == merged_at
+    assert recorded == [(pull_request(repo).url, github.summary)]
+
+
+def test_merged_reports_a_conflict_with_the_base(repo: Repo) -> None:
+    github = FakeGitHub(mergeable=False)
+
+    verdict = pulls.review_verdict(
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        ignore_merge,
+        record_pull_request=ignore_pull_request,
+    )
+
+    assert verdict == Feedback(
+        [
+            FeedbackItem(
+                "GitHub",
+                f"{repo.branch} has conflicts with main. Fetch origin, merge "
+                f"origin/main into {repo.branch}, resolve the conflicts and commit.",
+            )
+        ]
+    )
+
+
+def test_merged_waits_while_github_works_out_mergeability(repo: Repo) -> None:
+    github = FakeGitHub(mergeable=None)
+
+    verdict = pulls.review_verdict(
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        ignore_merge,
+        record_pull_request=ignore_pull_request,
+    )
+
+    assert verdict == Pending()
 
 
 def test_merged_asks_for_comments_since_the_loop_last_had_feedback(repo: Repo) -> None:
     github = FakeGitHub()
 
-    pulls.review_verdict(github.client(), pull_request(repo), SINCE, ignore_merge)
+    pulls.review_verdict(
+        github.client(),
+        pull_request(repo),
+        SINCE,
+        ignore_merge,
+        record_pull_request=ignore_pull_request,
+    )
 
     comment_requests = [r for r in github.requests if r.url.path.endswith("comments")]
     assert len(comment_requests) == 2
@@ -1234,9 +1374,9 @@ def test_checks_green_wait_polls_github_with_the_token(
     assert poll is not None
     assert outcome.call.kind == "wait"
     assert outcome.call.args["since"] == SINCE.isoformat()
-    assert poll(SINCE, ignore_merge) is None
+    assert poll(SINCE, ignore_merge, ignore_pull_request) is None
     github.check_runs = [check_run(1, "lint")]
-    assert poll(SINCE, ignore_merge) == {"kind": "passed"}
+    assert poll(SINCE, ignore_merge, ignore_pull_request) == {"kind": "passed"}
     assert tokens == [CREDENTIAL, CREDENTIAL]
 
 
@@ -1254,7 +1394,7 @@ def test_merged_wait_needs_a_token(repo: Repo) -> None:
     poll = outcome.call.poll
     assert poll is not None
     with pytest.raises(MissingTokenError, match="GITHUB_TOKEN"):
-        poll(SINCE, ignore_merge)
+        poll(SINCE, ignore_merge, ignore_pull_request)
 
 
 @pytest.mark.usefixtures("token")
@@ -1277,8 +1417,8 @@ def test_checks_green_gives_a_late_push_the_whole_grace_period(
     assert poll is not None
     # The loop last had feedback long ago (SINCE), but this wait only just
     # began, so CI that has not registered yet is still worth waiting for.
-    assert poll(datetime.now(UTC), ignore_merge) is None
-    assert poll(SINCE, ignore_merge) == {"kind": "passed"}
+    assert poll(datetime.now(UTC), ignore_merge, ignore_pull_request) is None
+    assert poll(SINCE, ignore_merge, ignore_pull_request) == {"kind": "passed"}
 
 
 @pytest.mark.usefixtures("token")
@@ -1299,7 +1439,7 @@ def test_merged_wait_records_when_github_says_it_merged(
     poll = outcome.call.poll
     assert poll is not None
     merges: list[datetime] = []
-    assert poll(SINCE, merges.append) == {"kind": "passed"}
+    assert poll(SINCE, merges.append, ignore_pull_request) == {"kind": "passed"}
     assert merges == [SINCE + timedelta(minutes=1)]
 
 
@@ -1346,7 +1486,12 @@ def test_pushed(
     merges: list[datetime] = []
 
     verdict = pulls.push_verdict(
-        github.client(), pull_request(repo), after, checks, merges.append
+        github.client(),
+        pull_request(repo),
+        after,
+        checks,
+        merges.append,
+        record_pull_request=ignore_pull_request,
     )
 
     assert verdict == expected

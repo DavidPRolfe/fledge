@@ -43,7 +43,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(store, {})
+    app = create_app(store, {}, {})
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -435,6 +435,42 @@ async def test_runs_show_their_source(client: httpx.AsyncClient, store: Store) -
     assert unlinked_chip in unlinked_page
 
 
+async def test_run_page_links_the_pull_requests_the_run_opened(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+    step, token = await make_step(store, run, 0, "open")
+    url = "https://github.com/acme/api/pull/7"
+    for body in [
+        {"url": url, "state": "draft"},
+        {"url": url, "state": "open"},
+        {"url": "javascript:x", "state": "open"},
+    ]:
+        response = await client.post(
+            f"/internal/step-runs/{step.id}/pull-requests",
+            json=body,
+            headers=bearer(token),
+        )
+        assert response.status_code == 204
+
+    page = (await client.get(f"/runs/{run.id}")).text
+    live = (await client.get(f"/runs/{run.id}/live?after=0")).text
+    detail = (await client.get(f"/api/runs/{run.id}")).json()
+
+    link = (
+        f'<a class="source" href="{url}"><span class="source-kind">PR</span>'
+        f'<span class="source-ref" title="{url}">#7</span>'
+        '<span class="pill pill-open">open</span></a>'
+    )
+    assert link in page
+    assert link in live
+    assert 'href="javascript:x"' not in page
+    assert detail["pull_requests"] == [
+        {"url": url, "state": "open"},
+        {"url": "javascript:x", "state": "open"},
+    ]
+
+
 async def test_run_page_renders_calls_and_guidance(
     client: httpx.AsyncClient, store: Store
 ) -> None:
@@ -470,6 +506,17 @@ async def test_run_page_renders_calls_and_guidance(
     assert "&lt;b&gt;bold&lt;/b&gt;" in html
     assert "not delivered" in html
     assert 'id="cancel" type="button">' in html
+
+
+async def test_run_page_links_back_to_its_workflow(
+    client: httpx.AsyncClient, store: Store
+) -> None:
+    run = await make_run(store)
+
+    html = (await client.get(f"/runs/{run.id}")).text
+
+    assert '<a href="/">Workflows</a>' in html
+    assert f'<a href="/workflows/{run.workflow}">{run.workflow}</a> / ' in html
 
 
 async def test_run_page_hides_cancel_for_finished_run(
@@ -696,6 +743,23 @@ async def test_workflow_page_caps_runs_in_progress_and_pages_finished_ones(
     assert f'?after={finished[0].id}">Newer</a>' in last_page
 
 
+async def test_loaded_workflow_without_runs_is_listed_and_has_a_page(
+    store: Store,
+) -> None:
+    app = create_app(
+        store, {"tickets": "watching acme/api for issues labelled fledge"}, {}
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        html = (await client.get("/")).text
+        page = await client.get("/workflows/tickets")
+
+    assert "tickets" in html
+    assert "no runs yet" in html
+    assert "watching acme/api for issues labelled fledge" in html
+    assert page.status_code == 200
+
+
 async def test_unknown_workflow_page_is_404(client: httpx.AsyncClient) -> None:
     response = await client.get("/workflows/nope")
     assert response.status_code == 404
@@ -810,7 +874,7 @@ async def test_run_page_shows_no_cost_or_time_to_merge_for_a_run_without_them(
 
 
 async def test_workflows_that_failed_to_load_are_shown(store: Store) -> None:
-    app = create_app(store, {"review": "ConnectionError: 301"})
+    app = create_app(store, {}, {"review": "ConnectionError: 301"})
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         html = (await client.get("/")).text

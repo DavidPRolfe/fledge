@@ -52,7 +52,11 @@ async def _serve(config: Settings, database_url: str, host: str, port: int) -> N
     )
     async with Store(database_url) as store:
         await store.save_snapshot(snapshot.hash, snapshot.files)
-        app = create_app(store, load_errors)
+        app = create_app(
+            store,
+            {name: workflows[name].trigger.description for name in bindings},
+            load_errors,
+        )
         loader = SnapshotLoader(store)
         orchestrator = Orchestrator(
             store,

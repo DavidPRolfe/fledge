@@ -8,7 +8,7 @@ from typing import Annotated, Concatenate, Literal, Protocol, overload
 from pydantic import Field, JsonValue, TypeAdapter
 
 from fledge import engine
-from fledge.core import NO_SANDBOX, Run, Sandbox, StepContext
+from fledge.core import NO_SANDBOX, PullRequestState, Run, Sandbox, StepContext
 from fledge.engine import RunStopped, Step
 
 
@@ -161,6 +161,8 @@ class WaitContext:
     body took to act on the feedback."""
     record_merge: Callable[[datetime], None]
     """Call with when the run's pull request merged, to record it on the run."""
+    record_pull_request: Callable[[str, PullRequestState], None]
+    """Call with a pull request's URL and state, to record it on the run."""
 
 
 @dataclass(frozen=True)
@@ -174,9 +176,11 @@ class _WaitCheck:
         run = engine.current_run()
 
         def poll(
-            started_at: datetime, record_merge: Callable[[datetime], None]
+            started_at: datetime,
+            record_merge: Callable[[datetime], None],
+            record_pull_request: Callable[[str, PullRequestState], None],
         ) -> JsonValue:
-            ctx = WaitContext(run, since, started_at, record_merge)
+            ctx = WaitContext(run, since, started_at, record_merge, record_pull_request)
             verdict = self.fn(ctx, *self.args, **self.kwargs)
             if isinstance(verdict, Pending):
                 return None

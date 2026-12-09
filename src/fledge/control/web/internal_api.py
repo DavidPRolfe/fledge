@@ -13,6 +13,7 @@ from fledge.wire import (
     EventsIn,
     GuidanceClaim,
     MergedIn,
+    PullRequestIn,
     StepResult,
     StepRunContext,
     UsageIn,
@@ -46,7 +47,7 @@ def _step_run_auth(store: Store) -> Callable[..., Awaitable[CallRow]]:
     return authorized_step_run
 
 
-def internal_routes(store: Store) -> APIRouter:
+def internal_routes(store: Store) -> APIRouter:  # noqa: C901 - one nested handler per endpoint
     router = APIRouter(prefix="/internal/step-runs/{step_run_id}")
     authorized_step_run = _step_run_auth(store)
 
@@ -100,6 +101,13 @@ def internal_routes(store: Store) -> APIRouter:
         step_run: Annotated[CallRow, Depends(authorized_step_run)], body: MergedIn
     ) -> None:
         await store.record_merge(step_run.run_id, body.at)
+
+    @router.post("/pull-requests", status_code=status.HTTP_204_NO_CONTENT)
+    async def record_pull_request(
+        step_run: Annotated[CallRow, Depends(authorized_step_run)],
+        body: PullRequestIn,
+    ) -> None:
+        await store.record_pull_request(step_run.run_id, body.url, body.state)
 
     @router.post("/result", status_code=status.HTTP_204_NO_CONTENT)
     async def report_result(
