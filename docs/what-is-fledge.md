@@ -23,8 +23,9 @@ def tickets(run: Run) -> None:
     mark_ready(pr)
 
     for feedback in until(merged(pr), max_rounds=20):
-        implementer.prompt(feedback, repo)
+        reply = implementer.prompt(feedback, repo)
         push(implementer, pr)
+        comment(pr, reply)
 ```
 
 ## Follow a change
@@ -39,7 +40,7 @@ def tickets(run: Run) -> None:
    CI, or the pull request being merged. While the check has feedback, the
    loop body hands it to an agent.
 5. You review the pull request on GitHub. Your comments reach the agent as
-   feedback.
+   feedback, and it replies on the pull request.
 6. When you merge, the run completes.
 
 A run that is waiting on CI or on you uses no container, so many runs can be

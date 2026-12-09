@@ -17,6 +17,7 @@ from fledge.builtin.github import (
     PullRequest,
     api,
     checks_green,
+    comment,
     mark_ready,
     open_pull_request,
     push,
@@ -76,5 +77,6 @@ def linear_bug_fixes(run: Run) -> None:
 
     # If the pull request is closed without merging, the run is cancelled.
     for feedback in until(merged_when_able(pr), max_rounds=20):
-        fixer.prompt(feedback, repo)
+        reply = fixer.prompt(feedback, repo)
         push(fixer, pr)
+        comment(pr, reply)
