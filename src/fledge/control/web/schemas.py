@@ -16,6 +16,7 @@ from fledge.control.store import (
     RunStatus,
     Store,
 )
+from fledge.core import PullRequestState
 from fledge.engine import CallKind
 
 
@@ -69,8 +70,16 @@ class GuidanceOut(BaseModel):
     delivered_at: datetime | None
 
 
+class PullRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    url: str
+    state: PullRequestState
+
+
 class RunDetail(BaseModel):
     run: RunOut
+    pull_requests: list[PullRequestOut]
     calls: list[CallOut]
     guidance: list[GuidanceOut]
 
@@ -103,6 +112,10 @@ async def run_detail(store: Store, run_id: UUID) -> RunDetail:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
     return RunDetail(
         run=RunOut.model_validate(run),
+        pull_requests=[
+            PullRequestOut.model_validate(pr)
+            for pr in await store.list_pull_requests(run_id)
+        ],
         calls=[CallOut.model_validate(c) for c in await store.list_journal(run_id)],
         guidance=[guidance_out(g) for g in await store.list_guidance(run_id)],
     )

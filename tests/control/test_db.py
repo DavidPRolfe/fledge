@@ -15,6 +15,14 @@ def test_migrate_creates_schema_and_is_repeatable(database_url: str) -> None:
         }
         versions = conn.execute("SELECT count(*) FROM schema_migrations").fetchone()
 
-    expected = {"runs", "calls", "events", "guidance", "usage", "workflow_snapshots"}
+    expected = {
+        "runs",
+        "calls",
+        "events",
+        "guidance",
+        "usage",
+        "workflow_snapshots",
+        "pull_requests",
+    }
     assert expected <= tables
-    assert versions == (4,)
+    assert versions == (5,)

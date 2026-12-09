@@ -61,7 +61,13 @@ def merged_when_able(ctx: WaitContext, pr: PullRequest) -> Verdict:
         client.put(
             f"/repos/{REPO}/pulls/{pr.number}/merge", json={"merge_method": "squash"}
         )
-        return review_verdict(client, pr, ctx.since, ctx.record_merge)
+        return review_verdict(
+            client,
+            pr,
+            ctx.since,
+            ctx.record_merge,
+            record_pull_request=ctx.record_pull_request,
+        )
 
 
 @workflow(trigger=LinearIssues(team="ENG", label="Bug", repo=REPO))

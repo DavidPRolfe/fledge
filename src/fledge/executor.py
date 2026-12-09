@@ -15,7 +15,7 @@ import httpx
 from pydantic import JsonValue
 
 from fledge import engine
-from fledge.core import WorkItem
+from fledge.core import PullRequestState, WorkItem
 from fledge.harnesses import Usage
 from fledge.wire import (
     API_URL_ENV,
@@ -27,6 +27,7 @@ from fledge.wire import (
     EventsIn,
     GuidanceClaim,
     MergedIn,
+    PullRequestIn,
     StepResult,
     StepRunContext,
     UsageIn,
@@ -97,6 +98,10 @@ class ControlPlane:
     def record_merge(self, at: datetime) -> None:
         self._request("POST", "/merged", MergedIn(at=at).model_dump(mode="json"))
 
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        body = PullRequestIn(url=url, state=state)
+        self._request("POST", "/pull-requests", body.model_dump(mode="json"))
+
     def report(self, result: StepResult) -> None:
         self._request("POST", "/result", result.model_dump(mode="json"))
 
@@ -147,6 +152,9 @@ class ExecutorContext:
 
     def record_merge(self, at: datetime) -> None:
         self.control_plane.record_merge(at)
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        self.control_plane.record_pull_request(url, state)
 
 
 def wait_for_services(addresses: Sequence[str], policy: ReadyPolicy) -> None:

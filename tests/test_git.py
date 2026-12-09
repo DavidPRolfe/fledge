@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from fledge.core import WorkItem
+from fledge.core import PullRequestState, WorkItem
 from fledge.git import GitError, clone_repo
 from fledge.harnesses import Usage
 
@@ -89,6 +89,9 @@ class FakeContext:
 
     def record_merge(self, at: datetime) -> None:
         del at
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        del url, state
 
 
 @pytest.mark.parametrize("with_token", [True, False])

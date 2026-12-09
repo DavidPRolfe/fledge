@@ -4,10 +4,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from fledge.harnesses import Usage
+
+PullRequestState = Literal["draft", "open", "merged", "closed"]
 
 
 @dataclass(frozen=True)
@@ -92,4 +94,8 @@ class StepContext(Protocol):
 
     def record_merge(self, at: datetime) -> None:
         """Record when the run's pull request merged."""
+        ...
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        """Record a pull request the run opened, or its new state."""
         ...

@@ -10,7 +10,7 @@ from pydantic import JsonValue
 from fledge import engine
 from fledge.builtin.triggers import GitHubIssues
 from fledge.control.store import CallRow, CallStatus
-from fledge.core import Run, Sandbox, Service, StepContext, WorkItem
+from fledge.core import PullRequestState, Run, Sandbox, Service, StepContext, WorkItem
 from fledge.engine import (
     Cancelled,
     Failed,
@@ -111,6 +111,9 @@ class FakeContext:
 
     def record_merge(self, at: datetime) -> None:
         del at
+
+    def record_pull_request(self, url: str, state: PullRequestState) -> None:
+        del url, state
 
 
 @dataclass(frozen=True)
