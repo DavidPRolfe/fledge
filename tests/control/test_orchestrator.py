@@ -34,6 +34,7 @@ SNAPSHOT_HASH = "snapshot-under-test"
 
 class _NoTrigger:
     source = Source("test.none", "No trigger")
+    description = "no trigger"
 
     def start(self) -> Trigger:
         raise AssertionError("not started in these tests")
