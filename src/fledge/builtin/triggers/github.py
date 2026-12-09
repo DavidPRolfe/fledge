@@ -117,9 +117,17 @@ def _raise_for_access(response: httpx.Response, repo: str, action: str) -> None:
         raise TriggerCheckError(
             "GitHub rejected GITHUB_TOKEN; it may be expired or revoked"
         )
+    if response.status_code == httpx.codes.MOVED_PERMANENTLY:
+        raise api.RepositoryMovedError(repo)
     # GitHub answers 404 rather than 403 for private repositories the
-    # token cannot see.
-    if response.status_code in (httpx.codes.FORBIDDEN, httpx.codes.NOT_FOUND):
+    # token cannot see, so a 404 cannot tell a typo from missing access.
+    if response.status_code == httpx.codes.NOT_FOUND:
+        raise TriggerCheckError(
+            f"GitHub repository {repo} does not exist, or GITHUB_TOKEN cannot "
+            f"{action} it (HTTP 404). Check the repo= in the workflow and "
+            "the token's access to the repository."
+        )
+    if response.status_code == httpx.codes.FORBIDDEN:
         raise TriggerCheckError(
             f"GITHUB_TOKEN cannot {action} {repo} "
             f"(HTTP {response.status_code}). It needs Contents read/write, "

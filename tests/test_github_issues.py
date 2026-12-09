@@ -122,6 +122,16 @@ def test_poll_guidance_filters_by_creation_time_and_bots() -> None:
     assert seen[0].url.params["since"] == "2026-01-01T12:00:00+00:00"
 
 
+def test_poll_names_a_moved_repository() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            301, headers={"Location": "https://api.github.com/repositories/1"}
+        )
+
+    with pytest.raises(TriggerCheckError, match="acme/widgets has moved"):
+        make_trigger(handler).poll()
+
+
 def test_http_error_propagates() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
@@ -154,7 +164,9 @@ def test_check_passes_when_the_token_can_read_and_push() -> None:
     ("handler", "message"),
     [
         (access(repo=401, issues=401, push=401), "rejected GITHUB_TOKEN"),
-        (access(repo=404, issues=404, push=404), "cannot see acme/widgets"),
+        (access(repo=404, issues=404, push=404), "acme/widgets does not exist"),
+        (access(repo=301, issues=301, push=301), "acme/widgets has moved"),
+        (access(push=301), "acme/widgets has moved"),
         (access(issues=403), "cannot read the issues of acme/widgets"),
         (access(push=403), "cannot push to acme/widgets"),
     ],

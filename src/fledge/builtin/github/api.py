@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel
 
 from fledge.git import GITHUB_TOKEN_ENV
+from fledge.triggers import TriggerCheckError
 
 API_URL = "https://api.github.com"
 GIT_URL = "https://github.com"
@@ -22,6 +23,14 @@ class MissingTokenError(RuntimeError):
 
 class RateLimitError(RuntimeError):
     pass
+
+
+class RepositoryMovedError(TriggerCheckError):
+    def __init__(self, repo: str) -> None:
+        super().__init__(
+            f"GitHub repository {repo} has moved (HTTP 301), probably renamed or "
+            "transferred. Update the repo= in the workflow."
+        )
 
 
 class User(BaseModel):
@@ -152,13 +161,25 @@ def _raise_if_rate_limited(response: httpx.Response) -> None:
         )
 
 
+_REPO_PATH = re.compile(r"/repos/([\w.-]+/[\w.-]+)")
+
+
+def _raise_if_moved(response: httpx.Response) -> None:
+    # Redirects are not followed, so every call about a renamed repository
+    # would otherwise end in an opaque HTTPStatusError.
+    if response.status_code == httpx.codes.MOVED_PERMANENTLY:
+        match = _REPO_PATH.match(response.request.url.path)
+        if match:
+            raise RepositoryMovedError(match.group(1))
+
+
 def client(token: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """`transport` exists so tests can replace the network."""
     return httpx.Client(
         base_url=API_URL,
         headers=headers(token),
         transport=_CachingTransport(transport or httpx.HTTPTransport()),
-        event_hooks={"response": [_raise_if_rate_limited]},
+        event_hooks={"response": [_raise_if_moved, _raise_if_rate_limited]},
     )
 
 
