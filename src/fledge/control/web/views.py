@@ -339,6 +339,7 @@ def workflows_page(
     active: Sequence[RunItem],
     last_run: Mapping[str, datetime],
     triggers: Mapping[str, str],
+    load_errors: Mapping[str, str],
 ) -> Element:
     by_workflow: dict[str, list[RunItem]] = {name: [] for name in last_run}
     for name in triggers:
@@ -354,6 +355,16 @@ def workflows_page(
         "fledge",
         [
             h1["Workflows"],
+            load_errors
+            and [
+                h2["Failed to load"],
+                ul(".card.flush.idle-list")[
+                    (
+                        li[span(".mono")[name], span(".muted")[reason]]
+                        for name, reason in sorted(load_errors.items())
+                    )
+                ],
+            ],
             not last_run
             and p(".muted")["No runs yet. Runs appear here when a trigger starts one."],
             busy

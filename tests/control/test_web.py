@@ -43,7 +43,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(store, {})
+    app = create_app(store, {}, {})
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -746,7 +746,9 @@ async def test_workflow_page_caps_runs_in_progress_and_pages_finished_ones(
 async def test_loaded_workflow_without_runs_is_listed_and_has_a_page(
     store: Store,
 ) -> None:
-    app = create_app(store, {"tickets": "watching acme/api for issues labelled fledge"})
+    app = create_app(
+        store, {"tickets": "watching acme/api for issues labelled fledge"}, {}
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         html = (await client.get("/")).text
@@ -869,3 +871,15 @@ async def test_run_page_shows_no_cost_or_time_to_merge_for_a_run_without_them(
     assert '<dt>cost</dt><dd class="mono">\N{EM DASH}</dd>' in html
     assert "$0.00" not in html
     assert "time to merge" not in html
+
+
+async def test_workflows_that_failed_to_load_are_shown(store: Store) -> None:
+    app = create_app(store, {}, {"review": "ConnectionError: 301"})
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        html = (await client.get("/")).text
+        errors = (await client.get("/api/workflow-errors")).json()
+
+    assert "Failed to load" in html
+    assert "ConnectionError: 301" in html
+    assert errors == {"review": "ConnectionError: 301"}

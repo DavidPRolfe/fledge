@@ -30,7 +30,7 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 @pytest.fixture
 async def client(store: Store) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(store, {}))
+    transport = httpx.ASGITransport(app=create_app(store, {}, {}))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 

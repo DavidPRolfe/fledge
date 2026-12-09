@@ -81,7 +81,9 @@ async def _run_list(store: Store, page: RunPage) -> views.RunList:
     )
 
 
-def _list_routes(store: Store, triggers: Mapping[str, str]) -> APIRouter:
+def _list_routes(
+    store: Store, triggers: Mapping[str, str], load_errors: Mapping[str, str]
+) -> APIRouter:
     """The pages that list runs: the workflows, one workflow, and all runs."""
     router = APIRouter(default_response_class=HTMLResponse)
 
@@ -92,7 +94,7 @@ def _list_routes(store: Store, triggers: Mapping[str, str]) -> APIRouter:
     async def index() -> str:
         active = await _items(store, await store.list_active_runs())
         last_run = await store.last_run_times()
-        return str(views.workflows_page(active, last_run, triggers))
+        return str(views.workflows_page(active, last_run, triggers, load_errors))
 
     @router.get("/workflows/{name}")
     async def workflow(
@@ -147,9 +149,11 @@ def _list_routes(store: Store, triggers: Mapping[str, str]) -> APIRouter:
     return router
 
 
-def page_routes(store: Store, triggers: Mapping[str, str]) -> APIRouter:
+def page_routes(
+    store: Store, triggers: Mapping[str, str], load_errors: Mapping[str, str]
+) -> APIRouter:
     router = APIRouter(default_response_class=HTMLResponse)
-    router.include_router(_list_routes(store, triggers))
+    router.include_router(_list_routes(store, triggers, load_errors))
 
     @router.get("/runs/{run_id}")
     async def run_page(run_id: UUID, agent: str | None = None) -> str:
