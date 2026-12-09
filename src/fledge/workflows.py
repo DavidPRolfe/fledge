@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 
-from fledge.engine import Workflow
+from fledge.checks import ContainerCheck
+from fledge.engine import Step, Workflow, ref, resolve_step
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,16 @@ def read_snapshot(directory: Path) -> Snapshot:
     if not any(name.endswith(".py") for name in files):
         raise ValueError(f"no Python files in workflows directory {directory}")
     return Snapshot(hash=snapshot_hash(files), files=files)
+
+
+def check_step_resolves(found: Step[..., object]) -> None:
+    """Fail if a step container would not find this step by its function's name.
+
+    That happens when the step is bound to a name other than its function's.
+    """
+    reference = ref(found.fn)
+    if resolve_step(reference).fn is not found.fn:
+        raise TypeError(f"{reference} is not the step defined in the workflow files")
 
 
 # Importing a snapshot twice would create a second copy of every class and
@@ -77,6 +88,10 @@ def load_workflows(files: Mapping[str, str]) -> Mapping[str, Workflow]:
             continue
         module = importlib.import_module(f"{package}.{path.stem}")
         for value in vars(module).values():
+            if isinstance(value, ContainerCheck):
+                check_step_resolves(value.step)
+            elif isinstance(value, Step):
+                check_step_resolves(value)
             # Identity, not equality: the same workflow imported into a second
             # module counts once, but two separately defined ones clash.
             if (

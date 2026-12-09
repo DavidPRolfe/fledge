@@ -236,3 +236,18 @@ def test_write_github_workflow_rejects_bad_arguments(
         write_github_workflow(tmp_path, name, repo, label)
 
     assert not any(tmp_path.iterdir())
+
+
+def test_a_step_bound_to_another_name_than_its_function_is_rejected() -> None:
+    source = """\
+from fledge import StepContext, step
+
+
+def _impl(ctx: StepContext) -> None: ...
+
+
+do_it = step(_impl)
+"""
+
+    with pytest.raises(TypeError, match=r"_impl is not"):
+        load_workflows(FILES | {"aliased.py": source})
