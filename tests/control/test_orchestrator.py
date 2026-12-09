@@ -17,7 +17,7 @@ from fledge.checks import (
     until,
     wait,
 )
-from fledge.control.orchestrator import Orchestrator
+from fledge.control.orchestrator import Orchestrator, WorkflowLoadError
 from fledge.control.runner.base import ContainerState, StepSpec
 from fledge.control.settings import Settings
 from fledge.control.store import CallRow, RunRow, Store, WorkflowRef, hash_token
@@ -334,6 +334,23 @@ async def test_failed_step_fails_the_run_and_cleans_up(
     assert runner.deleted_workspaces == {run.id}
     assert len(await journal(store, run)) == 1
     assert (await timeline(store, run))[-1] == "run failed: StepFailed: boom"
+
+
+async def test_run_whose_workflow_cannot_load_fails_with_the_reason(
+    store: Store, runner: FakeRunner
+) -> None:
+    async def unloadable(snapshot_hash: str, name: str) -> engine.Workflow:
+        raise WorkflowLoadError("no module named 'gone'")
+
+    run = await make_run(store, two_steps)
+    orch = Orchestrator(store, runner, make_config(), unloadable)
+
+    await orch.tick()
+
+    failed = await get_run(store, run)
+    assert (failed.status, failed.error) == ("failed", "no module named 'gone'")
+    assert runner.deleted_workspaces == {run.id}
+    assert (await timeline(store, run))[-1] == "run failed: no module named 'gone'"
 
 
 async def test_workflow_that_catches_a_failed_step_carries_on(

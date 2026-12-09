@@ -33,8 +33,16 @@ logger = logging.getLogger(__name__)
 
 TICK_INTERVAL_SECONDS = 2.0
 
+
+class WorkflowLoadError(Exception):
+    """A snapshot's workflow can never be loaded, so retrying cannot help."""
+
+
 LoadWorkflow = Callable[[str, str], Awaitable[engine.Workflow]]
-"""Loads a workflow by (snapshot hash, workflow name)."""
+"""Loads a workflow by (snapshot hash, workflow name).
+
+Raises WorkflowLoadError when the snapshot cannot be imported or lacks the workflow.
+"""
 
 
 class Orchestrator:
@@ -113,7 +121,11 @@ class Orchestrator:
     ) -> None:
         if run.started_at is None:
             raise RuntimeError(f"running run {run.id} has no start time")
-        workflow = await self._load_workflow(run.snapshot_hash, run.workflow)
+        try:
+            workflow = await self._load_workflow(run.snapshot_hash, run.workflow)
+        except WorkflowLoadError as err:
+            await self._end_run(run, latest, "failed", str(err))
+            return
         outcome = engine.replay(
             workflow, core.Run(run.id, run.work), run.started_at, journal
         )
