@@ -1,0 +1,41 @@
+# Minor and patch updates arrive as one grouped pull request per ecosystem, so
+# they rarely conflict over uv.lock; major updates arrive one per dependency.
+# Dependabot labels every pull request "dependencies", which is what the
+# dependency_updates fledge workflow picks up.
+#
+# The cooldown keeps a release out until it has been public for a week, since
+# these pull requests merge without a person reading them. Security updates
+# are not held back by it.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  # Base images in the Dockerfile. The Claude Code and Codex versions pinned
+  # there are build arguments Dependabot does not track, on purpose.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        update-types: [minor, patch]
