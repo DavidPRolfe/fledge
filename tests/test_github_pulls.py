@@ -1181,6 +1181,34 @@ def test_merged(repo: Repo, github: FakeGitHub, expected: object) -> None:
     assert recorded == [(pull_request(repo).url, github.summary)]
 
 
+def test_merged_reports_a_conflict_with_the_base(repo: Repo) -> None:
+    github = FakeGitHub(mergeable=False)
+
+    verdict = pulls.review_verdict(
+        github.client(), pull_request(repo), SINCE, ignore_merge
+    )
+
+    assert verdict == Feedback(
+        [
+            FeedbackItem(
+                "GitHub",
+                f"{repo.branch} has conflicts with main. Fetch origin, merge "
+                f"origin/main into {repo.branch}, resolve the conflicts and commit.",
+            )
+        ]
+    )
+
+
+def test_merged_waits_while_github_works_out_mergeability(repo: Repo) -> None:
+    github = FakeGitHub(mergeable=None)
+
+    verdict = pulls.review_verdict(
+        github.client(), pull_request(repo), SINCE, ignore_merge
+    )
+
+    assert verdict == Pending()
+
+
 def test_merged_asks_for_comments_since_the_loop_last_had_feedback(repo: Repo) -> None:
     github = FakeGitHub()
 

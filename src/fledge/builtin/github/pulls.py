@@ -704,6 +704,8 @@ def review_verdict(
         key=lambda found: found[0],
     )
     items = [FeedbackItem(login, body) for _, login, body in human]
+    if state.mergeable is False:
+        items.append(_conflict_feedback(pr))
     items += _ci(client, pr, state.head.sha).failures
     return Feedback(items) if items else Pending()
 
